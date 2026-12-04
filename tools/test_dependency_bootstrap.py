@@ -46,7 +46,7 @@ def archive(path, name, files):
     if path.suffix == ".zip":
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as output:
             for rel, data in files.items():
-                output.writestr(name + "/" + rel, data)
+                output.writestr(name + "/" + rel if name else rel, data)
     else:
         with tarfile.open(path, "w:xz" if path.suffix == ".xz" else "w:gz") as output:
             for rel, data in files.items():
@@ -117,7 +117,7 @@ clean:
 	rm -f liblua.a
 """
     download = case / "downloads" / (name + suffix)
-    digest = archive(download, name, files)
+    digest = archive(download, "" if prefix == "SQLITE" else name, files)
     block = BUILD.split(start, 1)[1].split(end, 1)[0]
     script = ('. "$1"\nSCRIPT_DIR="$2"\nSANITIZER_MODE=OFF\n' + VARIABLES +
               '\n' + prefix + '_SHA256="$3"\n' + VERIFY +
@@ -212,11 +212,11 @@ def main():
                    "# Installer et compiler libarchive si nécessaire.\n", "# Installer nlohmann/json",
                    ["CMakeLists.txt", "libarchive/archive.h", "libarchive/archive_entry.h"],
                    ["build/libarchive/cmake-build/libarchive/libarchive.a"])
-        sqlite = "sqlite-amalgamation-" + version("SQLITE")
+        sqlite = f"sqlite3mc-{version('SQLITE')}-sqlite-{version('SQLITE_BASE')}-amalgamation"
         build_case(tmp, "SQLITE", "sqlite", sqlite, ".zip",
-                   "# Installer SQLite (amalgamation officielle, single-source) si nécessaire\n", "# Télécharger Lua",
-                   ["sqlite3.c", "sqlite3.h"],
-                   ["build/sqlite/" + sqlite + "/" + p for p in ("sqlite3.c", "sqlite3.h")])
+                   "# Installer SQLite3 Multiple Ciphers depuis son amalgamation officielle\n", "# Télécharger Lua",
+                   ["sqlite3mc_amalgamation.c", "sqlite3mc_amalgamation.h", "sqlite3.h"],
+                   ["build/sqlite/" + sqlite + "/" + p for p in ("sqlite3mc_amalgamation.c", "sqlite3mc_amalgamation.h", "sqlite3.h")])
     print(f"Dependency cache regression tests: {PASS} PASS / 0 FAIL")
 
 

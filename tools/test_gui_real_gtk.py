@@ -118,6 +118,10 @@ def wait_for_ready(child, timeout, marker=READY_MARKER):
         + format_output(stdout_full, stderr_full)
     )
 
+class XClassHint(ctypes.Structure):
+    _fields_ = [("res_name", ctypes.c_void_p), ("res_class", ctypes.c_void_p)]
+
+
 def load_x11():
     x11_name = ctypes.util.find_library("X11")
     xtst_name = ctypes.util.find_library("Xtst")
@@ -145,6 +149,8 @@ def load_x11():
     x11.XQueryTree.restype = ctypes.c_int
     x11.XFetchName.argtypes = [display_p, window_t, ctypes.POINTER(ctypes.c_char_p)]
     x11.XFetchName.restype = ctypes.c_int
+    x11.XGetClassHint.argtypes = [display_p, window_t, ctypes.POINTER(XClassHint)]
+    x11.XGetClassHint.restype = ctypes.c_int
     x11.XFree.argtypes = [ctypes.c_void_p]
     x11.XFree.restype = ctypes.c_int
     x11.XGetGeometry.argtypes = [
@@ -661,6 +667,17 @@ def main():
         if desktop_window is None:
             stdout, stderr = kill_and_collect(child, desktop_out, desktop_err)
             raise AssertionError("desktop primitive window not found\n" + format_output(stdout, stderr))
+        hint = XClassHint()
+        if not x11.XGetClassHint(display, desktop_window, ctypes.byref(hint)):
+            raise AssertionError("desktop window is missing WM_CLASS")
+        try:
+            name = ctypes.string_at(hint.res_name) if hint.res_name else None
+            if name != b"org.example.BabetDesktopProbe":
+                raise AssertionError(f"unexpected WM_CLASS instance {name!r}")
+        finally:
+            x11.XFree(hint.res_name)
+            x11.XFree(hint.res_class)
+        success("X11 WM_CLASS identifies the Lua application")
         time.sleep(0.25)
         click_center(x11, xtst, display, desktop_window, count=1)
         # Do not race the key injection against GTK's delivery of the pointer

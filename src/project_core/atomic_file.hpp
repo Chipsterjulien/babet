@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <string>
 #include <string_view>
 #include <sys/types.h>
@@ -25,4 +26,9 @@ struct Options
  */
 bool write_file_atomic(const std::string &destination, std::string_view data,
                        const Options &options, std::string &error);
+// The writer receives a private descriptor. Its entire output is discarded
+// if it fails or throws. source_fd optionally protects against inode aliases.
+using Writer = std::function<bool(int, std::string &)>;
+bool write_stream_atomic(const std::string &destination, const Options &options,
+                         int source_fd, const Writer &writer, std::string &error);
 } // namespace babet_atomic_file

@@ -33,6 +33,10 @@ forbid_pattern() {
 }
 
 for specification in \
+    "src/lua_bindings/sqlite.cpp|sqlite_lua_boundary<db_rekey>|sqlite.rekey" \
+    "src/lua_bindings/gui.cpp|gui_lua_boundary<l_clear_clipboard>|gui.clearClipboard" \
+    "src/lua_bindings/gui.cpp|gui_lua_boundary<picture_set_data>|picture.setData" \
+    "src/lua_bindings/sys.cpp|sys_lua_boundary<lua_sys_set_dumpable>|sys.setDumpable" \
     "src/lua_bindings/compression.cpp|compression_lua_boundary<lua_compress>|compression.compress" \
     "src/lua_bindings/compression.cpp|compression_lua_boundary<lua_decompress>|compression.decompress" \
     "src/lua_bindings/sys.cpp|sys_lua_boundary<lua_sys_which>|sys.which" \
@@ -56,6 +60,22 @@ do
         "lua_pushcfunction\\(L, ${pattern}\\);" \
         "${label} is not registered through its C++ exception boundary"
 done
+
+for specification in \
+    "randomBytes|binding<l_random>" "argon2id|binding<l_argon>" "hkdf|binding<l_hkdf>" \
+    "encrypt|binding<l_blob<true>>" "decrypt|binding<l_blob<false>>" \
+    "encryptFile|binding<l_file<FileOp::encrypt>>" "decryptFile|binding<l_file<FileOp::decrypt>>" \
+    "encryptToFile|binding<l_file<FileOp::from_memory>>" "decryptFromFile|decrypt_from_file" \
+    "isEncryptedFile|binding<l_identify>"
+do
+    IFS='|' read -r name handler <<< "${specification}"
+    require_pattern "src/lua_bindings/crypto.cpp" "\\{\"${name}\",[[:space:]]*${handler}\\}" \
+        "crypto.${name} is not registered through its audited handler"
+done
+require_pattern "src/lua_bindings/crypto.cpp" 'return lua_cfunction_exception_boundary<operational<Fn>>' \
+    "crypto bindings lost their exception boundary"
+require_pattern "src/lua_bindings/crypto.cpp" 'lua_pushcfunction\(L, binding<l_file<FileOp::to_memory>>\)' \
+    "crypto.decryptFromFile lost its protected file operation"
 
 for specification in \
     "src/lua_bindings/process.cpp|process_gc_boundary|process.__gc/__close" \

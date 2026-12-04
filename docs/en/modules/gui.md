@@ -51,7 +51,53 @@ libc calls. See [GLib's threading and global-state guidance](https://docs.gtk.or
 If GTK 4 is absent, the diagnostic identifies the missing runtime and includes
 installation examples for common Debian/Ubuntu, Arch Linux, and Fedora systems.
 If GTK is installed but no graphical display can be initialized, `init()`
-returns a display-specific diagnostic instead of terminating the process.
+returns a display-specific diagnostic. Repeated calls return `nil, err`
+while GTK has no default display.
+
+## Desktop identity and icon
+
+Since Babet 2.36.0, you can give a desktop application its own stable ID on the first call to `init`.
+The free-notes demo uses this ID both as a script and as a generated executable.
+
+```lua
+assert(babet.gui.init {applicationId = "io.github.chipsterjulien.BabetNotes"})
+```
+
+Babet sets the GLib program name before opening the display. For its GTK
+windows this supplies the Wayland `app_id` and the X11 `WM_CLASS` instance.
+GTK also uses the ID as the default themed window icon. Individual windows
+can override it with `window:setIconName(name)`. Docks and task switchers can
+look up the launcher named `<applicationId>.desktop` and use its `Icon=` entry.
+
+Use a reverse-DNS ID with at least two dot-separated components and at most
+255 ASCII characters. Components accept letters, digits, underscores and
+hyphens and cannot start with a digit. Invalid options raise a Lua error
+before GTK loads. `gui.available()` may run before the choice. The first
+display initialization attempt fixes the choice for the process, including
+embedded Lua states and retries after a display error.
+
+`gui.init()`, `gui.init(nil)` and `gui.init({})` are equivalent. On the first
+call they initialize the display with the host's identity and icon defaults.
+After an ID has been set, these calls reuse it. Passing the same ID again is
+also valid. Changing the ID, or adding one after initialization without an ID,
+returns `nil, err`.
+
+After running `./build_local.sh`, install the demo for the current user from
+the source root. The launcher expects `$HOME/.local/bin` on the desktop
+session's `PATH`. The thumbnailer makes a 256-pixel icon from the project's artwork.
+
+```sh
+id=io.github.chipsterjulien.BabetNotes
+data=${XDG_DATA_HOME:-"$HOME/.local/share"}
+mkdir -p "$HOME/.local/bin" "$data/icons/hicolor/256x256/apps"
+./test/babet --create-exe examples/gui_free_notes "$HOME/.local/bin/babet-notes"
+gdk-pixbuf-thumbnailer -s 256 docs/assets/babet-open.png "$data/icons/hicolor/256x256/apps/$id.png"
+install -Dm644 "examples/desktop/$id.desktop" "$data/applications/$id.desktop"
+```
+
+The example launcher uses `Exec=babet-notes`, `Icon=io.github.chipsterjulien.BabetNotes`
+and the same `StartupWMClass` for X11. For your own launcher, `Icon=` can
+also name an existing themed icon or point to an absolute image path.
 
 ## Minimal widget API
 
@@ -90,7 +136,7 @@ assert(window:close())
 The initial surface is intentionally small:
 
 - `babet.gui.available()`
-- `babet.gui.init()`
+- `babet.gui.init([options])`
 - `babet.gui.setCss(css_or_nil)`
 - `babet.gui.window([options])`
 - `babet.gui.box([options])`
@@ -1135,3 +1181,13 @@ cancellation, or `nil, error` for failure/non-local selection. The dialog is
 modal relative to its parent. Parent destruction, leaving `run()` or closing
 Lua cancels without late callbacks. GTK < 4.10 returns `nil, error`, while other
 widgets remain usable.
+
+## Private input and display
+
+`gui.entry {password = true, placeholder = "Password", peek = false}` creates a GtkPasswordEntry. GTK masks the text, disables copy/cut and indicates Caps Lock. The boolean `peek` option defaults to true and controls the reveal icon. The widget supports the existing `getText`, `setText`, `setEditable`, `setPlaceholder`, `onChanged` and `onActivate` methods. `getText()` creates a Lua string. For compatibility require Babet 2.37.0 or check for `gui.clearClipboard`, introduced in that release, before constructing the field. Babet 2.36.0 ignores the unknown `password` option and can display input in clear text.
+
+`gui.picture {data = bytes}` and `picture:setData(bytes)` decode an image in memory on GTK 4.6 or later. The `file` and `data` options are mutually exclusive. Invalid image data returns `nil, err` and preserves the previous image. `setData(nil)` clears it. An unavailable memory decoder returns `nil, "unsupported"`.
+
+Like other constructors, `gui.entry {password=true}` and `gui.picture {data=bytes}` return the widget as their only value on success. They can be used directly in calls such as `box:add(gui.picture {data=bytes})`.
+
+`gui.clearClipboard()` clears each selection holding data owned by the process, including the primary selection. A second call without a new copy returns `false, nil`. It returns `true, nil` when it cleared at least one selection, `false, nil` otherwise, and `nil, err` without a display. External clipboard managers may retain history. GTK calls run on the main thread.

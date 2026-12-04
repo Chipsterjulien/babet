@@ -47,7 +47,7 @@ function cat_for(archive, member, line,    m,a) {
     if (a == "libbabet.a") {
         if (m == "gui.cpp.o" || m == "gui_gtk_loader.cpp.o") return "GUI bridge (Babet code)"
         if (m == "curses.cpp.o") return "ncursesw (Babet binding)"
-        if (m == "sqlite.cpp.o" || m == "sqlite_backup_file.cpp.o" || m == "sqlite3.c.o") return "SQLite"
+        if (m == "sqlite.cpp.o" || m == "sqlite_backup_file.cpp.o" || m == "sqlite3.c.o" || m == "sqlite3mc_amalgamation.c.o") return "SQLite"
         if (m == "archive.cpp.o" || m == "compression.cpp.o" || m == "archive_backend.cpp.o" || m == "archive_tar.cpp.o" || m == "compression_stream.cpp.o") return "Archive/compression (Babet code)"
         if (m == "http.cpp.o" || m == "http_download_file.cpp.o" || m == "socket.cpp.o" || m == "websocket.cpp.o") return "Network/TLS/WebSocket (Babet code)"
         if (m == "find.cpp.o") return "find/RE2 (Babet code)"

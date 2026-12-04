@@ -54,7 +54,58 @@ n'intercepte pas les appels directs à la libc. Voir les précautions de
 Si GTK 4 manque, le diagnostic nomme le runtime absent et donne des exemples
 d'installation Debian/Ubuntu, Arch Linux et Fedora. Si GTK est installé mais
 qu'aucun affichage graphique n'est initialisable, `init()` renvoie un diagnostic
-spécifique au lieu de terminer le processus.
+spécifique. Les appels suivants renvoient `nil, err` tant que GTK n’a aucun
+affichage par défaut.
+
+## Identité et icône de l’application
+
+Depuis Babet 2.36.0, tu peux donner à une application de bureau un identifiant
+stable dès le premier appel à `init`. La démo Notes libres utilise le même
+identifiant lorsqu’elle est lancée comme script ou sous forme d’exécutable généré.
+
+```lua
+assert(babet.gui.init {applicationId = "io.github.chipsterjulien.BabetNotes"})
+```
+
+Babet définit le nom de programme GLib avant d’ouvrir l’affichage. Pour ses
+fenêtres GTK, ce nom fournit l’identifiant Wayland `app_id` et l’instance `WM_CLASS`
+sous X11. GTK l’utilise aussi comme nom d’icône de thème par défaut.
+`window:setIconName(nom)` permet de choisir une autre icône pour une fenêtre.
+Le dock et le sélecteur de fenêtres peuvent retrouver le lanceur nommé
+`<applicationId>.desktop` et lire son champ `Icon=`.
+
+Utilise un identifiant de type domaine inversé comportant au moins deux
+éléments séparés par des points et au plus 255 caractères ASCII. Les lettres,
+les chiffres, le tiret et le tiret bas sont acceptés. Aucun élément ne peut
+commencer par un chiffre. Une option invalide lève une erreur Lua avant le
+chargement de GTK. `gui.available()` peut précéder ce choix. La première
+tentative d’initialisation de l’affichage fixe l’identité pour le processus,
+y compris pour les états Lua embarqués et les nouvelles tentatives après une
+erreur d’affichage.
+
+`gui.init()`, `gui.init(nil)` et `gui.init({})` sont équivalents. Au premier
+appel, ils initialisent l’affichage avec l’identité et l’icône par défaut de
+l’hôte. Si un identifiant a déjà été choisi, ces appels le conservent.
+Redonner le même identifiant est également possible. Changer d’identifiant,
+ou en ajouter un après une initialisation sans identifiant, renvoie `nil, err`.
+
+Après compilation avec `./build_local.sh`, installe la démo pour ton
+utilisateur depuis la racine du projet. Le lanceur utilise `$HOME/.local/bin`
+dans le `PATH` de ta session graphique. La commande `gdk-pixbuf-thumbnailer`
+crée une icône de 256 pixels à partir de l’image de Babet.
+
+```sh
+id=io.github.chipsterjulien.BabetNotes
+data=${XDG_DATA_HOME:-"$HOME/.local/share"}
+mkdir -p "$HOME/.local/bin" "$data/icons/hicolor/256x256/apps"
+./test/babet --create-exe examples/gui_free_notes "$HOME/.local/bin/babet-notes"
+gdk-pixbuf-thumbnailer -s 256 docs/assets/babet-open.png "$data/icons/hicolor/256x256/apps/$id.png"
+install -Dm644 "examples/desktop/$id.desktop" "$data/applications/$id.desktop"
+```
+
+Le lanceur fourni déclare `Exec=babet-notes`, `Icon=io.github.chipsterjulien.BabetNotes`
+et le même `StartupWMClass` pour X11. Dans ton propre lanceur, `Icon=` peut
+aussi désigner une icône de thème existante ou le chemin absolu d’une image.
 
 ## API minimale des widgets
 
@@ -93,7 +144,7 @@ assert(fenetre:close())
 La première surface reste volontairement petite :
 
 - `babet.gui.available()`
-- `babet.gui.init()`
+- `babet.gui.init([options])`
 - `babet.gui.setCss(css_ou_nil)`
 - `babet.gui.window([options])`
 - `babet.gui.box([options])`
@@ -1260,3 +1311,13 @@ utilisateur, ou `nil, erreur` lors d'un échec ou d'une sélection non locale.
 Le dialogue est modal par rapport au parent. Destruction du parent, sortie de
 `run()` et fermeture de l'état Lua annulent sans callback tardif.
 GTK < 4.10 : `nil, erreur` ; les autres widgets restent utilisables.
+
+## Saisie et affichage de données privées
+
+`gui.entry {password = true, placeholder = "Mot de passe", peek = false}` crée un GtkPasswordEntry. GTK masque le texte, désactive copier/couper et signale le verrouillage des majuscules. `peek` est un booléen, activé par défaut, qui affiche l’œil de révélation. Le champ accepte les méthodes habituelles dont `getText`, `setText`, `setEditable`, `setPlaceholder`, `onChanged` et `onActivate`. `getText()` crée une chaîne Lua. Pour vérifier la compatibilité, exiger Babet 2.37.0 ou vérifier la présence de `gui.clearClipboard`, introduite dans cette version, avant de créer le champ. La 2.36.0 ignore l’option inconnue `password` et peut afficher la saisie en clair.
+
+`gui.picture {data = octets}` et `picture:setData(octets)` décodent une image en mémoire avec GTK 4.6 ou ultérieur. `file` et `data` s’excluent mutuellement. Une image illisible renvoie `nil, err` et préserve l’image précédente. `setData(nil)` vide l’image. Un décodeur de mémoire indisponible renvoie `nil, "unsupported"`.
+
+Comme les autres constructeurs, `gui.entry {password=true}` et `gui.picture {data=octets}` renvoient le widget comme unique valeur en cas de succès. Les appels imbriqués tels que `box:add(gui.picture {data=octets})` fonctionnent directement.
+
+`gui.clearClipboard()` vide chaque sélection contenant des données du processus, presse-papiers et sélection primaire. Un deuxième appel sans nouvelle copie renvoie `false, nil`. Elle renvoie `true, nil` après au moins un effacement, `false, nil` sinon et `nil, err` sans affichage. Les historiques de presse-papiers externes peuvent conserver une copie du texte. Les appels GTK s’effectuent sur le thread principal.

@@ -63,9 +63,20 @@ silently change Babet's process-global locale.
 
 Use `gtk_init_check()`, never `gtk_init()`: inability to initialize a display is
 a recoverable Babet error and must not terminate the process from inside GTK.
+Require a non-null `gdk_display_get_default()` before marking initialization
+complete. GTK can return success on a second call after a failed display open.
 GTK 4 removed the old `gtk_main()` API; the initial implementation must drive
 the default GLib main context explicitly rather than depending on removed GTK 3
 main-loop entry points.
+
+An application may pass `{applicationId = "org.example.Notes"}` to
+`gui.init`. Plain GtkWindows take their Wayland app_id and X11 WM_CLASS
+instance from the GLib program name. Set it before opening the display and
+use it as the default themed window icon after initialization succeeds. The
+first display attempt fixes this process-wide choice, including across
+embedding contexts. Probing with `available()` leaves the choice open.
+`gui.init()`, `gui.init(nil)` and `gui.init({})` all request initialization
+with the current identity. On the first call this uses the host's defaults.
 
 ## Main-loop ownership
 
@@ -131,7 +142,7 @@ closed.
 The first runtime implementation is intentionally small. The target surface is:
 
 - `babet.gui.available()`
-- `babet.gui.init()`
+- `babet.gui.init([options])`
 - `babet.gui.window()`
 - `babet.gui.box()`
 - `babet.gui.label()`

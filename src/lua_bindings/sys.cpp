@@ -8,6 +8,9 @@
 #include <filesystem>
 #include <string>
 
+#include <cerrno>
+#include <sys/prctl.h>
+#include <sys/resource.h>
 #include <limits.h>      // HOST_NAME_MAX (Linux)
 #include <sys/utsname.h> // uname()
 #include <unistd.h>      // gethostname, getpid, setenv
@@ -260,6 +263,21 @@ int lua_sys_pid(lua_State *L)
     return 1;
 }
 
+int lua_sys_set_dumpable(lua_State *L)
+{
+    if (!lua_arity_is(L, 1) || !lua_isboolean(L, 1))
+        return luaL_error(L, "setDumpable expects one boolean");
+    bool enable = lua_toboolean(L, 1);
+    if (::prctl(PR_SET_DUMPABLE, enable ? 1L : 0L, 0L, 0L, 0L) != 0)
+        return push_fail_protected(L, std::strerror(errno));
+    if (!enable) {
+        const struct rlimit zero{0, 0};
+        if (::setrlimit(RLIMIT_CORE, &zero) != 0)
+            return push_fail_protected(L, std::strerror(errno));
+    }
+    return push_ok_protected(L);
+}
+
 template <int (*Fn)(lua_State *)>
 int sys_lua_boundary(lua_State *L)
 {
@@ -291,4 +309,6 @@ void register_sys(lua_State *L)
 
     lua_pushcfunction(L, sys_lua_boundary<lua_sys_pid>);
     lua_setfield(L, -2, "pid");
+    lua_pushcfunction(L, sys_lua_boundary<lua_sys_set_dumpable>);
+    lua_setfield(L, -2, "setDumpable");
 }

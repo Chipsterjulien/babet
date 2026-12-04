@@ -49,11 +49,61 @@ def chord(x11, xtst, display, modifier, key):
         x11.XFlush(display)
 
 
+def clipboard_probe(binary, env, x11, xtst, display):
+    # Own both selections from a second X client on the private Xvfb.
+    d, w, u = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_uint
+    x11.XCreateSimpleWindow.argtypes = [d, w, ctypes.c_int, ctypes.c_int, u, u, u, w, w]
+    x11.XCreateSimpleWindow.restype = w
+    x11.XDestroyWindow.argtypes = [d, w]
+    x11.XInternAtom.argtypes = [d, ctypes.c_char_p, ctypes.c_int]
+    x11.XInternAtom.restype = w
+    x11.XSetSelectionOwner.argtypes = [d, w, w, w]
+    x11.XGetSelectionOwner.argtypes = [d, w]
+    x11.XGetSelectionOwner.restype = w
+    owner = x11.XCreateSimpleWindow(display, x11.XDefaultRootWindow(display), 0, 0, 1, 1, 0, 0, 0)
+    selections = [x11.XInternAtom(display, name, 0) for name in (b'CLIPBOARD', b'PRIMARY')]
+    try:
+        for selection in selections:
+            x11.XSetSelectionOwner(display, selection, owner, 0)
+            assert x11.XGetSelectionOwner(display, selection) == owner
+        with subprocess.Popen([binary, str(ROOT/'tests/gui/real_gtk_clipboard.lua')], env=env,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            try:
+                out, err = native.wait_for_ready(child, 15, marker=b'REAL_CLIPBOARD_READY')
+                assert b'REAL_CLIPBOARD_READY' in out, native.format_output(out, err)
+                assert all(x11.XGetSelectionOwner(display, s) == owner for s in selections)
+                deadline = time.monotonic() + 10
+                while not (window := native.find_window(x11, display, 'Babet clipboard probe')):
+                    if child.poll() is not None or time.monotonic() > deadline:
+                        raise AssertionError('clipboard probe window missing')
+                    time.sleep(.04)
+                x11.XSetInputFocus(display, window, 2, 0)
+                native.inject_keysym(x11, xtst, display, ord('b'))
+                chord(x11, xtst, display, 0xffe3, ord('a'))
+                chord(x11, xtst, display, 0xffe3, ord('c'))
+                deadline = time.monotonic() + 5
+                while x11.XGetSelectionOwner(display, selections[0]) in (0, owner):
+                    if time.monotonic() > deadline:
+                        raise AssertionError('GTK did not take ownership after Ctrl+C')
+                    time.sleep(.02)
+                native.inject_keysym(x11, xtst, display, 0xff1b)  # Escape
+                out, err = native.finish_with_timeout(child, 10, out, err)
+                assert child.returncode == 0 and b'REAL_CLIPBOARD_OK' in out, native.format_output(out, err)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    finally:
+        x11.XDestroyWindow(display, owner)
+
+
 def run_probes(binary, env, x11, xtst, display):
     passed = skipped = 0
     with tempfile.TemporaryDirectory(prefix='babet_gui_files_') as tmp:
         folder = Path(tmp)
         env = probe_environment(env, folder)
+        clipboard_probe(binary, env, x11, xtst, display)
+        print('[PASS] real GTK clipboard, primary selection and repeated clear')
+        passed += 1
         (folder / 'image.png').write_bytes(png_bytes())
         for mode in ['events', 'picture', 'open', 'multiple', 'save', 'cancel', 'folder']:
             if mode == 'events':

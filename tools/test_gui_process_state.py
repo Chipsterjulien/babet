@@ -32,7 +32,23 @@ local a,e
 if arg[1]=='available' then a,e=gui.available()
 elseif arg[1]=='coroutine' then a,e=coroutine.wrap(function()return gui.available()end)()
 elseif arg[1]=='missing' then a,e=gui.available();assert(a==nil and type(e)=='string')
-else a,e=gui.init() end
+elseif arg[1]=='init-fail' then
+    local opts = {applicationId = 'org.example.' .. ('a'):rep(243)}
+    a,e = gui.init(opts)  -- a valid 255-byte ID reaches the failing display
+    assert(a == nil and e:find('display', 1, true))
+    local changed, why = gui.init {applicationId = 'org.example.Other'}
+    assert(changed == nil and why:find('applicationId', 1, true))
+    local retry, display_error = gui.init(opts)
+    assert(retry == nil and display_error == e)
+    retry, display_error = gui.init(nil)
+    assert(retry == nil and display_error == e)
+else
+    a,e = gui.init(nil)
+    assert(gui.init())
+    assert(gui.init({}))
+    local changed, why = gui.init {applicationId = 'org.example.TooLate'}
+    assert(changed == nil and why:find('applicationId', 1, true))
+end
 if arg[1]=='init-fail' then assert(a==nil and type(e)=='string')
 elseif arg[1]~='missing' then assert(a,e) end
 check(function()

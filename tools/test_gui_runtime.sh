@@ -13,6 +13,7 @@ PASS=0
 FAIL=0
 pass(){ echo "[PASS] $1"; PASS=$((PASS+1)); }
 fail(){ echo "[FAIL] $1"; FAIL=$((FAIL+1)); }
+identity_log() { grep -E '^(prgname:|disable_setlocale$|init_check$|default-icon:)' "$1"; }
 
 mkdir -p "$TMP/lib" "$TMP/missing-lib" "$TMP/project" "$TMP/missing-project" \
     "$TMP/coroutine-project" "$TMP/out"
@@ -54,6 +55,9 @@ local gui = babet.gui
 local ok, err = gui.init()
 assert(ok, err)
 
+local late, why = gui.init {applicationId = "org.example.TooLate"}
+assert(late == nil and why:find("applicationId", 1, true), why)
+
 local win = gui.window({
     title = "Coroutine guard",
     width = 160,
@@ -88,7 +92,7 @@ assert(win:close())
 print("BABET_GUI_COROUTINE_REJECTED")
 LUA
 
-if LD_LIBRARY_PATH="$TMP/lib" "$BINARY" "$TMP/coroutine-project" \
+if LD_LIBRARY_PATH="$TMP/lib" BABET_FAKE_GTK_LOG="$TMP/coroutine.log" "$BINARY" "$TMP/coroutine-project" \
         >"$TMP/coroutine.out" 2>"$TMP/coroutine.err" \
         && grep -Fq 'BABET_GUI_COROUTINE_REJECTED' "$TMP/coroutine.out"; then
     pass "gui.run rejects invocation from a Lua coroutine"
@@ -96,10 +100,32 @@ else
     fail "gui.run rejects invocation from a Lua coroutine"
 fi
 
+if [ -f "$TMP/coroutine.log" ] && [ "$(identity_log "$TMP/coroutine.log")" = $'disable_setlocale\ninit_check' ]; then
+    pass "gui.init() protects the locale and opens the display using the host identity"
+else
+    fail "gui.init() protects the locale and opens the display using the host identity"
+fi
+
 cat > "$TMP/project/main.lua" <<'LUA'
 local gui = babet.gui
-local ok, err = gui.init()
-assert(ok, err)
+for _, invalid in ipairs {"", "Single", ".org.App", "org..App", "org.App.",
+        "org.1App", "org/a.App", "org.é", "org.App\0other", "a." .. ("x"):rep(254), 123} do
+    assert(not pcall(gui.init, {applicationId = invalid}))
+end
+assert(not pcall(gui.init, {applicatonId = "org.example.Typo"}))
+assert(not pcall(gui.init, {}, {}))
+assert(not pcall(gui.init, nil, nil))
+assert(not pcall(gui.init, false))
+assert(not pcall(gui.init, "org.example.Notes"))
+assert(babet.setenv("BABET_GUI_VALIDATION", "before GTK load"))
+assert(gui.available())
+local opts = {applicationId = "org.example.BabetNotes"}
+assert(gui.init(opts))
+assert(gui.init(nil))
+assert(gui.init())
+assert(gui.init(opts))
+local changed, why = gui.init {applicationId = "org.example.Other"}
+assert(changed == nil and why:find("applicationId", 1, true), why)
 
 local win = gui.window({title = "Babet GUI", width = 320, height = 160})
 local box = gui.box({orientation = "vertical", spacing = 4})
@@ -199,11 +225,12 @@ else
     fail "normal Babet has no direct GTK/GObject/GLib GUI dependency"
 fi
 
-if grep -Fq 'disable_setlocale' "$TMP/app.log" \
-    && grep -Fq 'init_check' "$TMP/app.log"; then
-    pass "generated GUI app protects locale before GTK initialization"
+expected_init=$'prgname:org.example.BabetNotes\ndisable_setlocale\ninit_check\ndefault-icon:org.example.BabetNotes'
+if [ "$(identity_log "$TMP/folder.log")" = "$expected_init" ] \
+    && [ "$(identity_log "$TMP/app.log")" = "$expected_init" ]; then
+    pass "folder and generated apps set desktop identity before GTK init and the default icon once"
 else
-    fail "generated GUI app protects locale before GTK initialization"
+    fail "folder and generated apps set desktop identity before GTK init and the default icon once"
 fi
 
 echo "GUI runtime regression: ${PASS} PASS / ${FAIL} FAIL"

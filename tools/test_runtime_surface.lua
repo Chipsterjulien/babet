@@ -4,7 +4,7 @@
 
 local expected = {
     VERSION=true, VERSION_MAJOR=true, VERSION_MINOR=true, VERSION_PATCH=true,
-    archive=true, base64=true, compression=true, curses=true, gui=true,
+    archive=true, base64=true, compression=true, crypto=true, curses=true, gui=true,
     http=true, inotify=true, json=true, plugin=true, signal=true,
     socket=true, sqlite=true, time=true, toml=true, user=true,
     websocket=true, workers=true, embedded=true,
@@ -25,7 +25,7 @@ local expected = {
     sha3_384sum=true, sleep=true, monotonic=true, now=true, split=true,
     symlinkAttr=true, symlinkattr=true, touch=true, writeFileAtomic=true,
     createFileIterator=true, which=true, env=true, setenv=true,
-    hostname=true, uname=true, pid=true,
+    hostname=true, uname=true, pid=true, setDumpable=true,
 }
 
 local actual_count = 0
@@ -45,7 +45,7 @@ assert(actual_count == expected_count,
                      actual_count, expected_count))
 
 local table_entries = {
-    archive=true, base64=true, compression=true, curses=true, gui=true,
+    archive=true, base64=true, compression=true, crypto=true, curses=true, gui=true,
     http=true, inotify=true, json=true, plugin=true, signal=true,
     socket=true, sqlite=true, time=true, toml=true, user=true,
     websocket=true, workers=true, embedded=true,

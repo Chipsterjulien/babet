@@ -6,6 +6,9 @@ typedef void (*FakeCallback)(void);
 typedef void (*FakeClosureNotify)(void *, void *);
 typedef int (*FakeSourceCallback)(void *);
 
+void g_set_prgname(const char *name) { (void)name; }
+void gtk_window_set_default_icon_name(const char *name) { (void)name; }
+
 typedef struct FakeDateTime {
     int year, month, day;
 } FakeDateTime;
@@ -199,7 +202,14 @@ void gtk_css_provider_load_from_string(void *p, const char *css)
 void gtk_css_provider_load_from_data(void *p, const char *css, long n)
 { (void)p; (void)css; (void)n; }
 #endif
-void *gdk_display_get_default(void) { return (void *)0xc; }
+void *gdk_display_get_default(void)
+{
+#ifdef BABET_FAKE_GTK_NO_DISPLAY
+    return NULL;
+#else
+    return (void *)0xc;
+#endif
+}
 void gtk_style_context_add_provider_for_display(void *d, void *p, unsigned int priority)
 { (void)d; (void)p; (void)priority; }
 void gtk_style_context_remove_provider_for_display(void *d, void *p)

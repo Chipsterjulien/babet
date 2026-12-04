@@ -619,3 +619,7 @@ end
 - Memory helpers deliberately run a full GC and do not measure the whole
   process.
 - For system accounts, see [User - system users](user.md).
+
+## babet.setDumpable(enabled)
+
+On Linux, `babet.setDumpable(false)` disables process dumps through `PR_SET_DUMPABLE` and sets both the soft and hard `RLIMIT_CORE` limits to zero. The kernel restricts ordinary debugger attachment and access to selected `/proc/PID` files. Threads share these settings. Children inherit resource limits and retain them across `exec`. The dumpable flag follows the separate rules of `execve`. `setDumpable(true)` re-enables that flag and leaves the limits in place. A piped dump collector may ignore `RLIMIT_CORE` once the process becomes dumpable again. The argument must be boolean. Returns `true, nil` or `nil, err`. If the second system call fails, the dumpable flag has already been cleared.

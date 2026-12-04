@@ -6,6 +6,16 @@ The ZIP supplied for each work session is the primary source of truth for
 files to modify. GitHub is a complementary reference and must not silently
 override a different local ZIP state.
 
+GTK desktop application identity (2.36.0)
+-----------------------------------------
+
+[x] Let each Lua application choose its Wayland app_id, X11 WM_CLASS instance
+    and default themed icon on the first GUI initialization attempt.
+[x] Supply the free-notes launcher and document per-user icon installation.
+    Cover folder and packaged apps, legacy initialization and conflicting IDs.
+[x] Treat an explicit nil argument as an omitted options table in gui.init.
+    Exercise the selected identity on real X11 and Wayland windows.
+
 GUI 2.33.0 — wrapped GtkLabel for note display
 -----------------------------------------------
 
@@ -850,6 +860,18 @@ Post-validation Linux host/service follow-up
     interface explicit or otherwise mutually exclusive and add regression
     coverage for the installer state.
 
+
+Babet 2.37.0 — chiffrement pour Besace (priorité avant Windows)
+---------------------------------------------------------------
+[x] Argon2id, HKDF, chiffrement authentifié des chaînes et des fichiers en flux.
+[x] SQLite3MC, sauvegardes chiffrées, rotation des clés et migration sur copie.
+[x] GtkPasswordEntry, images en mémoire, sélections locales et politique de dumps.
+[x] Vecteurs interopérables, workers, CLI, exécutable autonome et documentation FR/EN.
+[x] Première candidate validée avec --release sur Arch Linux le 29 novembre 2026.
+    ASan + UBSan et build normal à 9/9. Le réseau totalise 10 réussites, 0 échec et 1 avertissement externe.
+[x] Corrections de revue (arité, temporaires SQLite, sauvegardes, presse-papiers et mémoire).
+[ ] Rejouer ./run_tests.sh --release sur Arch avec ces corrections avant le tag v2.37.0.
+    Besace prend en charge la clé maître, sa récupération, le verrouillage et la migration.
 
 Deferred Windows port
 ---------------------

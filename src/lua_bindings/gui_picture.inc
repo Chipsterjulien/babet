@@ -47,14 +47,21 @@ int l_picture(lua_State *L)
     if (lua_gettop(L) > 1 || (!lua_isnoneornil(L, 1) && !lua_istable(L, 1)))
         return luaL_error(L, "gui.picture expects an optional options table");
     require_gui_initialized(L, "gui.picture");
-    const char *file = nullptr;
+    const char *file = nullptr, *data = nullptr;
+    size_t length = 0;
     int fit = 1;
     bool explicit_fit = false, shrink = true;
     if (lua_istable(L, 1)) {
-        const char *keys[] = {"file", "contentFit", "canShrink", nullptr};
+        const char *keys[] = {"file", "data", "contentFit", "canShrink", nullptr};
         file_option_keys(L, 1, keys, "gui.picture");
         file_raw_field(L, 1, "file");
         if (!lua_isnil(L, -1)) file = file_string(L, -1, "gui.picture");
+        file_raw_field(L, 1, "data");
+        if (!lua_isnil(L, -1)) {
+            if (file) return luaL_error(L, "gui.picture: file and data are mutually exclusive");
+            luaL_checktype(L, -1, LUA_TSTRING);
+            data = lua_tolstring(L, -1, &length);
+        }
         file_raw_field(L, 1, "contentFit");
         if (!lua_isnil(L, -1)) { fit = picture_fit(L, -1, "gui.picture"); explicit_fit = true; }
         file_raw_field(L, 1, "canShrink");
@@ -66,11 +73,13 @@ int l_picture(lua_State *L)
     if (!detail::gtk4_picture_available()) return push_fail_protected(L, "babet.gui: requires GTK 4.0 (GtkPicture)");
     if (explicit_fit && !detail::gtk4_content_fit_available()) return push_fail_protected(L, "babet.gui: requires GTK 4.8");
     if (file && !detail::gtk4_texture_file_available()) return push_fail_protected(L, "babet.gui: requires GTK 4.6");
+    if (data && !detail::gtk4_texture_bytes_available()) return push_fail_protected(L, "unsupported");
     push_empty_widget_userdata(L); // all allocating setup precedes native ownership
     void *error = nullptr;
-    GuiObject texture(file ? detail::files_gdk_texture_new_from_filename(file, &error) : nullptr);
+    GuiObject texture(data ? detail::gtk4_texture_from_bytes(data, length, &error) :
+        file ? detail::files_gdk_texture_new_from_filename(file, &error) : nullptr);
     GuiError owned_error(error);
-    if (file && !texture) return push_fail_protected(L,
+    if ((file || data) && !texture) return push_fail_protected(L,
         std::string("babet.gui: cannot load image: ") + detail::gtk4_error_message(error));
     void *native = detail::files_gtk_picture_new();
     const int count = push_native_widget(L, WidgetKind::picture, native, true);
@@ -92,6 +101,26 @@ int picture_set_file(lua_State *L)
     if (path && !texture) return push_fail_protected(L,
         std::string("babet.gui: cannot load image: ") + detail::gtk4_error_message(error));
     detail::files_gtk_picture_set_paintable(s->native, texture.get());
+    return push_ok_protected(L);
+}
+int picture_set_data(lua_State *L)
+{
+    if (!lua_arity_is(L, 2)) return luaL_error(L, "gui picture:setData expects image bytes or nil");
+    auto *widget = check_kind(L, 1, WidgetKind::picture, "gui picture:setData");
+    if (lua_isnil(L, 2)) {
+        detail::files_gtk_picture_set_paintable(widget->native, nullptr);
+        return push_ok_protected(L);
+    }
+    luaL_checktype(L, 2, LUA_TSTRING);
+    size_t n;
+    const char *data = lua_tolstring(L, 2, &n);
+    if (!detail::gtk4_texture_bytes_available()) return push_fail_protected(L, "unsupported");
+    void *error = nullptr;
+    GuiObject texture(detail::gtk4_texture_from_bytes(data, n, &error));
+    GuiError owned_error(error);
+    if (!texture) return push_fail_protected(L,
+        std::string("babet.gui: cannot load image: ") + detail::gtk4_error_message(error));
+    detail::files_gtk_picture_set_paintable(widget->native, texture.get());
     return push_ok_protected(L);
 }
 int picture_set_fit(lua_State *L)

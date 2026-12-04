@@ -32,6 +32,9 @@ babet_refresh_dependency_source() {
             ;;
     esac
 
+    if [ "${archive_root_name}" = "." ]; then
+        extracted_source="${extract_dir}"
+    fi
     if [ ! -d "${extracted_source}" ]; then
         rm -rf -- "${extract_dir}"
         return 1

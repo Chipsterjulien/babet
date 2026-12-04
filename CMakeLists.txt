@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(babet VERSION 2.35.0 LANGUAGES CXX C)
+project(babet VERSION 2.37.0 LANGUAGES CXX C)
 
 # Génère src/generated/version.hpp depuis src/version.hpp.in,
 # en injectant les composants de version définis dans project().
@@ -296,7 +296,7 @@ if(NOT TOMLPP_INCLUDE)
     message(FATAL_ERROR "TOMLPP_INCLUDE not set (toml++ header dir)")
 endif()
 
-# SQLite : amalgamation officielle (sqlite3.c + sqlite3.h), single-file
+# SQLite : amalgamation SQLite3MC ou SQLite standard fournie explicitement.
 # fourni par build_local.sh. Compilé en C (pas C++) et lié dans le
 # binaire final. SQLITE_THREADSAFE=1 (défaut) → un mutex global suffit
 # pour notre usage actuel : chaque babet.sqlite.open() crée son
@@ -334,6 +334,10 @@ if(BABET_SIZE_EXPERIMENT_NO_SQLITE)
     set(BABET_SQLITE_AMALGAMATION)
 else()
     set(BABET_SQLITE_AMALGAMATION ${SQLITE_SRC})
+endif()
+
+if(BABET_SIZE_EXPERIMENT_NO_NETWORK AND BABET_SIZE_EXPERIMENT_NO_OPENSSL_HASHING)
+    list(FILTER BABET_RUNTIME_SOURCES EXCLUDE REGEX "/crypto[.]cpp$")
 endif()
 
 if(BABET_SIZE_EXPERIMENT_NO_FIND_RE2)
@@ -412,7 +416,15 @@ if(BABET_ENABLE_SIZE_AUDIT)
         "-Wl,-Map=${CMAKE_BINARY_DIR}/babet-link.map")
 endif()
 
-# Compile-time options for sqlite3.c.
+# The regular build uses SQLite3MC. Plain SQLite supplied by an embedding
+# build keeps its original API and omits the encryption capability.
+if(SQLITE_SRC MATCHES "sqlite3mc_amalgamation[.]c$")
+    set_property(SOURCE src/lua_bindings/sqlite.cpp APPEND PROPERTY COMPILE_DEFINITIONS BABET_SQLITE3MC)
+    set_property(SOURCE ${SQLITE_SRC} APPEND PROPERTY COMPILE_DEFINITIONS
+        HAVE_CIPHER_AES_128_CBC=0 HAVE_CIPHER_AES_256_CBC=0 HAVE_CIPHER_RC4=0
+        HAVE_CIPHER_ASCON128=0 HAVE_CIPHER_AEGIS=0)
+endif()
+# Compile-time options common to both amalgamations.
 # SQLITE_DQS=0           : refuse les "double-quoted strings as identifiers"
 # (sécurité — évite des bugs SQL subtils).
 # SQLITE_THREADSAFE=1    : verrouillage par mutex (défaut) — sûr pour
@@ -434,7 +446,17 @@ set_source_files_properties(${SQLITE_SRC} PROPERTIES
 # BEFORE garantit que les en-têtes zlib, liblzma, libbz2, libzstd, RE2 et
 # ncurses proviennent des versions épinglées, même si d’autres versions sont
 # installées dans /usr/include.
+# The Argon2 parameter names first appeared in OpenSSL 3.2. Prefer the
+# generated headers belonging to the static archive over distribution headers.
+if(NOT OPENSSL_INCLUDE)
+    get_filename_component(BABET_CRYPTO_LIB_DIR "${CRYPTO_LIB}" DIRECTORY)
+    if(EXISTS "${BABET_CRYPTO_LIB_DIR}/include/openssl/configuration.h")
+        set(OPENSSL_INCLUDE "${BABET_CRYPTO_LIB_DIR}/include")
+    endif()
+endif()
+
 target_include_directories(${BABET_RUNTIME_TARGET} BEFORE PRIVATE
+    ${OPENSSL_INCLUDE}
     ${ZLIB_INCLUDE}
     ${LZMA_INCLUDE}
     ${BZIP2_INCLUDE}
@@ -509,9 +531,9 @@ if(BABET_SIZE_EXPERIMENT_NO_OPENSSL_HASHING)
         COMPILE_DEFINITIONS BABET_SIZE_EXPERIMENT_NO_OPENSSL_HASHING)
 endif()
 
-# OpenSSL is shared by the network stack and EVP-backed file hashes. Only the
+# OpenSSL is shared by network, file hashes and babet.crypto. Only the
 # combined maintainer experiment that removes both may omit the static SSL and
-# crypto archives, exposing the real shared OpenSSL cost. Keep the normal-build
+# crypto archives and babet.crypto, exposing the shared OpenSSL cost. Keep the normal-build
 # link order identical to the product build by substituting an empty list only
 # for that experiment.
 set(BABET_OPENSSL_LINK_LIBS ${OPENSSL_LIB} ${CRYPTO_LIB})

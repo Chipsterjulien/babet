@@ -2,7 +2,7 @@
 
 # `babet.sqlite` — embedded SQL database
 
-`babet.sqlite` embeds SQLite 3.53.1 and exposes a compact but complete Lua API:
+`babet.sqlite` embeds SQLite 3.53.4 (SQLite3 Multiple Ciphers 2.5.1) and exposes a compact but complete Lua API:
 read/write or read-only connections, per-connection foreign keys, change
 counters, direct SQL execution, lazy iterators, reusable prepared statements,
 managed transactions, nested savepoints, coherent online backups, and
@@ -1091,3 +1091,33 @@ The following are intentionally not implemented:
 
 Raw SQL savepoints and `VACUUM INTO` remain available. FTS5 and R-Tree are not
 enabled in the current embedded build.
+
+## Encrypted databases and backups
+
+`babet.sqlite.encryption` exposes `library`, `version` and an array of compiled `ciphers`. The 2.37.0 distribution includes SQLite3 Multiple Ciphers 2.5.1 with `chacha20` (default) and `sqlcipher`. Builds using plain SQLite omit the field.
+
+```lua
+local db = assert(babet.sqlite.open("notes.db", {
+    key = db_key, cipher = "chacha20", wal = true, foreign_keys = true
+}))
+assert(db:backup("notes-backup.db", {key = backup_key}))
+```
+
+A key contains 1–1,024 bytes, including NUL. SQLite3MC receives those bytes directly and applies its cipher-specific key derivation. Reopen with the same key and cipher. Babet records the connection’s cipher index. The underlying codec retains its key context until close. Empty keys, keyed `:memory:` databases and a cipher without a key raise Lua errors. An unknown cipher returns `nil, err`.
+
+Opening applies the key before reading the schema, configuring the connection or enabling WAL. An incorrect key returns `nil, "sqlite.open: wrong key or not an encrypted database"`. A keyed connection may use `readonly=true`. Opening without a key fails on the first schema access, including access triggered by an open option such as `wal`. Both database and WAL pages use encryption. On success, `sqlite.open` returns the connection as its only value.
+
+Whenever a connection opens with a key, including in read-only mode, Babet sets `PRAGMA temp_store=MEMORY` before reading the schema. In the Babet distribution, temporary tables, indices and sort work files therefore stay in memory. Large sorts can require more RAM. A script that switches back to `FILE` can write plaintext to these work files. This setting applies to one connection. Journaling and operating-system swap use separate mechanisms. [SQLite temporary files](https://www.sqlite.org/tempfiles.html)
+
+A connection opened without a key uses the usual SQLite setting. `rekey` preserves the current connection’s TEMP objects and storage policy. When migrating a plaintext copy, set `PRAGMA temp_store=MEMORY` immediately after opening it, before creating any TEMP objects. Changing this setting drops existing TEMP objects. [SQLite temp_store documentation](https://www.sqlite.org/pragma.html#pragma_temp_store)
+
+| Operation | Result |
+| --- | --- |
+| `db:backup(path, {key = k, cipher = name})` from an encrypted database | Creates an encrypted backup with the supplied key. Omitting `cipher` preserves the source cipher, including when the destination uses a different key. For a cipher change, Babet copies pages to a temporary database encrypted with the destination key, converts the temporary and reopens it before publication. |
+| Encrypted source with no backup key | Returns `nil, "sqlite.backup: the source database is encrypted; pass opts.key"`. |
+| Direct backup between plaintext and encrypted formats | SQLite3MC rejects incompatible formats. Migrate a copy with `rekey`. |
+| `copy:rekey(key, {cipher = name})` | Encrypts the copy or rotates its key. Omitting the cipher keeps the existing one, or selects `chacha20` for a plaintext database. |
+| `copy:rekey(false)` | Converts the copy to plaintext for subsequent opening without a key. |
+| `VACUUM INTO` on an encrypted database | SQLite3MC retains the source key by default. Use `db:backup` to provide a different key without including it in SQL text. |
+
+To migrate a live plaintext database, take a consistent backup, open the copy, switch its journal to `DELETE`, then call `copy:rekey(key)` outside a transaction. WAL prevents the initial plaintext-to-encrypted conversion. SQLite3MC retains the page salt when rotating keys in WAL mode. Rekeying may run `VACUUM` and require up to three times the database size. Close and reopen the copy with the new key before publication. Close open connections and account for associated journal files before replacing a database.

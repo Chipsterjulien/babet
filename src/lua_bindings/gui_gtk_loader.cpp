@@ -237,6 +237,8 @@ struct GtkApi
     void *handle = nullptr;
     GtkDisableSetlocale disable_setlocale = nullptr;
     GtkInitCheck init_check = nullptr;
+    void (*set_prgname)(const char *) = nullptr;
+    void (*window_set_default_icon_name)(const char *) = nullptr;
     GtkWindowNew window_new = nullptr;
     GtkWindowSetTitle window_set_title = nullptr;
     GtkWindowSetDefaultSize window_set_default_size = nullptr;
@@ -354,6 +356,16 @@ struct GtkApi
     GtkPopoverAction popover_popdown = nullptr;
     GtkPopoverAction popover_present = nullptr;
     GtkEntryNew entry_new = nullptr;
+    GtkEntryNew password_entry_new = nullptr;
+    void (*set_peek)(void *, int) = nullptr;
+    void (*object_set)(void *, const char *, ...) = nullptr;
+    void *(*bytes_new)(const void *, std::size_t) = nullptr;
+    void (*bytes_unref)(void *) = nullptr;
+    void *(*texture_from_bytes)(void *, void **) = nullptr;
+    void *(*get_clipboard)(void *) = nullptr;
+    void *(*get_primary_clipboard)(void *) = nullptr;
+    void *(*clipboard_get_content)(void *) = nullptr;
+    int (*clipboard_set_content)(void *, void *) = nullptr;
     GtkEntrySetPlaceholder entry_set_placeholder = nullptr;
     GtkEditableSetText editable_set_text = nullptr;
     GtkEditableGetText editable_get_text = nullptr;
@@ -439,6 +451,11 @@ enum class GtkLoadState
 GtkLoadState g_load_state = GtkLoadState::not_attempted;
 void *g_resident_handle = nullptr;
 std::string g_load_error;
+
+// GTK and the desktop identity belong to the process, across Lua states.
+enum class GtkInitState { not_started, display_attempted, ready };
+GtkInitState g_init_state = GtkInitState::not_started;
+std::string g_application_id;
 
 std::string install_diagnostic(std::string_view detail)
 {
@@ -544,6 +561,8 @@ bool gtk4_load(std::string &error)
 
     BABET_GTK_RESOLVE(disable_setlocale, "gtk_disable_setlocale");
     BABET_GTK_RESOLVE(init_check, "gtk_init_check");
+    BABET_GTK_RESOLVE(set_prgname, "g_set_prgname");
+    BABET_GTK_RESOLVE(window_set_default_icon_name, "gtk_window_set_default_icon_name");
     BABET_GTK_RESOLVE(window_new, "gtk_window_new");
     BABET_GTK_RESOLVE(window_set_title, "gtk_window_set_title");
     BABET_GTK_RESOLVE(window_set_default_size, "gtk_window_set_default_size");
@@ -755,6 +774,16 @@ bool gtk4_load(std::string &error)
     resolve_optional(handle, "gtk_picture_set_alternative_text", candidate.files_gtk_picture_set_alternative_text);
     resolve_optional(handle, "gdk_paintable_get_intrinsic_width", candidate.files_gdk_paintable_get_intrinsic_width);
     resolve_optional(handle, "gdk_paintable_get_intrinsic_height", candidate.files_gdk_paintable_get_intrinsic_height);
+    resolve_optional(handle, "gtk_password_entry_new", candidate.password_entry_new);
+    resolve_optional(handle, "gtk_password_entry_set_show_peek_icon", candidate.set_peek);
+    resolve_optional(handle, "g_object_set", candidate.object_set);
+    resolve_optional(handle, "g_bytes_new", candidate.bytes_new);
+    resolve_optional(handle, "g_bytes_unref", candidate.bytes_unref);
+    resolve_optional(handle, "gdk_texture_new_from_bytes", candidate.texture_from_bytes);
+    resolve_optional(handle, "gdk_display_get_clipboard", candidate.get_clipboard);
+    resolve_optional(handle, "gdk_display_get_primary_clipboard", candidate.get_primary_clipboard);
+    resolve_optional(handle, "gdk_clipboard_get_content", candidate.clipboard_get_content);
+    resolve_optional(handle, "gdk_clipboard_set_content", candidate.clipboard_set_content);
     resolve_optional(handle, "gdk_texture_new_from_filename", candidate.files_gdk_texture_new_from_filename);
     resolve_optional(handle, "g_error_free", candidate.files_g_error_free);
     resolve_optional(handle, "gtk_file_dialog_new", candidate.files_gtk_file_dialog_new);
@@ -830,12 +859,33 @@ symbol_failure:
 
 #undef BABET_GTK_RESOLVE
 
-bool gtk4_initialize(std::string &error)
+bool gtk4_initialized() noexcept { return g_init_state == GtkInitState::ready; }
+
+bool gtk4_initialize(std::string &error, const char *application_id)
 {
     if (!gtk4_load(error))
         return false;
-    g_gtk.disable_setlocale();
-    if (g_gtk.init_check() == 0)
+    if (g_init_state == GtkInitState::not_started)
+    {
+        if (application_id)
+        {
+            // Plain GtkWindows use the GLib program name for Wayland app_id
+            // and X11 WM_CLASS. Set it before GTK opens the display.
+            g_application_id = application_id;
+            g_gtk.set_prgname(g_application_id.c_str());
+        }
+        g_gtk.disable_setlocale();
+        g_init_state = GtkInitState::display_attempted;
+    }
+    else if (application_id && g_application_id != application_id)
+    {
+        error = "babet.gui: applicationId must be chosen on the first GTK initialization attempt";
+        return false;
+    }
+    if (gtk4_initialized())
+        return true;
+    // GTK can report success on a retry after failing to open a display.
+    if (g_gtk.init_check() == 0 || g_gtk.display_get_default() == nullptr)
     {
         error =
             "babet.gui: GTK 4 is installed but no usable graphical display "
@@ -843,7 +893,9 @@ bool gtk4_initialize(std::string &error)
             "desktop session)";
         return false;
     }
-    error.clear();
+    if (!g_application_id.empty())
+        g_gtk.window_set_default_icon_name(g_application_id.c_str());
+    g_init_state = GtkInitState::ready;
     return true;
 }
 
@@ -1135,6 +1187,40 @@ void gtk4_popover_set_pointing_to(void *p, int x, int y, int width, int height) 
 void gtk4_popover_popup(void *p) noexcept { g_gtk.popover_popup(p); }
 void gtk4_popover_popdown(void *p) noexcept { g_gtk.popover_popdown(p); }
 void gtk4_popover_present(void *p) noexcept { g_gtk.popover_present(p); }
+bool gtk4_password_available() noexcept {
+    return g_gtk.password_entry_new && g_gtk.set_peek && g_gtk.object_set;
+}
+void *gtk4_password_new(bool peek) noexcept {
+    void *entry = g_gtk.password_entry_new();
+    if (entry) g_gtk.set_peek(entry, peek);
+    return entry;
+}
+void gtk4_password_placeholder(void *entry, const char *text) noexcept {
+    g_gtk.object_set(entry, "placeholder-text", text, static_cast<const char *>(nullptr));
+}
+bool gtk4_texture_bytes_available() noexcept {
+    return g_gtk.bytes_new && g_gtk.bytes_unref && g_gtk.texture_from_bytes && g_gtk.files_g_error_free;
+}
+void *gtk4_texture_from_bytes(const void *data, std::size_t n, void **error) noexcept {
+    void *bytes = g_gtk.bytes_new(data, n);
+    void *texture = g_gtk.texture_from_bytes(bytes, error);
+    g_gtk.bytes_unref(bytes);
+    return texture;
+}
+int gtk4_clear_clipboard(void *display) noexcept {
+    if (!g_gtk.get_clipboard || !g_gtk.get_primary_clipboard ||
+        !g_gtk.clipboard_get_content || !g_gtk.clipboard_set_content) return -1;
+    void *clips[] = {g_gtk.get_clipboard(display), g_gtk.get_primary_clipboard(display)};
+    int cleared = 0;
+    for (auto *clip : clips) {
+        // GDK returns a provider only for nonempty content owned by this process.
+        if (clip && g_gtk.clipboard_get_content(clip)) {
+            if (!g_gtk.clipboard_set_content(clip, nullptr)) return -1;
+            cleared = 1;
+        }
+    }
+    return cleared;
+}
 void *gtk4_entry_new() noexcept { return g_gtk.entry_new(); }
 void gtk4_entry_set_placeholder(void *e, const char *t) noexcept { g_gtk.entry_set_placeholder(e, t); }
 void gtk4_editable_set_text(void *e, const char *t) noexcept { g_gtk.editable_set_text(e, t); }

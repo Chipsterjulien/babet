@@ -16,11 +16,18 @@ in C++23. Embeds OpenSSL, SQLite, miniz, libarchive, zlib, liblzma, libbz2,
 libzstd, RE2, Abseil, nlohmann/json, cpp-httplib, and tomlplusplus
 statically — one binary, no system dependencies beyond glibc.
 
-Current release: **2.35.0**. See the
+Current release: **2.37.0**. See the
 [English changelog](CHANGELOG.md) or the
 [French changelog](CHANGELOG.fr.md).
 
 [Architecture overview](ARCHITECTURE.md) explains the roles of `--create-exe`, native plugins, `libbabet` and the optional system GUI.
+
+Babet 2.37.0 adds authenticated string and file encryption, encrypted SQLite databases and backups, and password entries. See the [encryption module](docs/en/modules/crypto.md).
+
+Babet 2.36.0 lets a Lua application set its desktop ID with
+`gui.init {applicationId = "org.example.Notes"}`. A matching launcher and
+icon let the desktop identify its windows in the dock and task switcher.
+See [Desktop identity and icon](docs/en/modules/gui.md#desktop-identity-and-icon).
 
 Babet 2.35.0 adds [GUI timers, process-completion callbacks and directory selection](docs/en/modules/gui.md),
 callback tracebacks with `gui.onError`, window resize notifications and

@@ -559,37 +559,18 @@ TOMLPP_INSTALL_DIR="${TOMLPP_BUILD_DIR}/${TOMLPP_DIR}"
 # Sous-dossier toml++/ pour matcher l'include canonique de la lib.
 TOMLPP_INCLUDE_FILE="${TOMLPP_INSTALL_DIR}/toml++/toml.hpp"
 #
-# SQLite : amalgamation officielle (sqlite3.c + sqlite3.h, un seul
-# fichier C de ~250k lignes). Pas de threads, pas de dépendances
-# externes au-delà de la libc. Compile en quelques secondes sur
-# x86_64, ~30-60s sur Pi0. Trade-off acceptable pour avoir une vraie
-# DB embarquée sans réinventer la persistance.
-#
-# Version : déclarée selon le format SQLite XXYYZZBB
-#   - X.YY.ZZ = version, BB = patch (0 pour release officielle)
-#   - 3530100 = 3.53.1
-# URL pattern : https://sqlite.org/YYYY/sqlite-amalgamation-XXYYZZBB.zip
-# où YYYY est l'année de la release.
-SQLITE_VERSION="3530100"            # 3.53.1
-SQLITE_YEAR="2026"
-SQLITE_DIR="sqlite-amalgamation-${SQLITE_VERSION}"
+# SQLite3 Multiple Ciphers ships the amalgamation in a flat ZIP.
+SQLITE_VERSION="2.5.1"
+SQLITE_BASE_VERSION="3.53.4"
+SQLITE_DIR="sqlite3mc-${SQLITE_VERSION}-sqlite-${SQLITE_BASE_VERSION}-amalgamation"
 SQLITE_ZIP="${SQLITE_DIR}.zip"
-SQLITE_URL="https://sqlite.org/${SQLITE_YEAR}/${SQLITE_ZIP}"
-# Sources alternatives pour SQLite (Wayback en filet, comme Lua/OpenSSL).
-SQLITE_URLS=(
-    "${SQLITE_URL}"
-    "https://web.archive.org/web/2025id_/${SQLITE_URL}"
-)
-# Calcule au premier build :
-#   wget -qO- "${SQLITE_URL}" | sha256sum
-# puis colle ici. SHA3-256 publié officiellement sur sqlite.org peut
-# être recoupé. Avec une valeur vide, verify_sha256 fait planter le
-# build pour forcer l'utilisateur à fixer la valeur.
-SQLITE_SHA256="36ad6e7f38540a3b21a2ac36340833f0a9e426bc1c752751c3ba669466827eae"
+SQLITE_URL="https://github.com/utelle/SQLite3MultipleCiphers/releases/download/v${SQLITE_VERSION}/${SQLITE_ZIP}"
+SQLITE_URLS=("${SQLITE_URL}")
+SQLITE_SHA256="4125f8ff275ea953dabb3289331b20a0e76d4fc060f57148f4a5df3bf3b0d5e0"
 SQLITE_BUILD_DIR="${BUILD_DIR}/sqlite"
 SQLITE_INSTALL_DIR="${SQLITE_BUILD_DIR}/${SQLITE_DIR}"
-SQLITE_C="${SQLITE_INSTALL_DIR}/sqlite3.c"
-SQLITE_H="${SQLITE_INSTALL_DIR}/sqlite3.h"
+SQLITE_C="${SQLITE_INSTALL_DIR}/sqlite3mc_amalgamation.c"
+SQLITE_H="${SQLITE_INSTALL_DIR}/sqlite3mc_amalgamation.h"
 #
 GENERATED_DIR="${BUILD_DIR}/generated"
 
@@ -1320,8 +1301,8 @@ if [ ! -f "${TOMLPP_INCLUDE_FILE}" ]; then
     echo "toml++ ${TOMLPP_VERSION} installé."
 fi
 
-# Installer SQLite (amalgamation officielle, single-source) si nécessaire
-if [ ! -f "${SQLITE_C}" ] || [ ! -f "${SQLITE_H}" ]; then
+# Installer SQLite3 Multiple Ciphers depuis son amalgamation officielle
+if [ ! -f "${SQLITE_C}" ] || [ ! -f "${SQLITE_H}" ] || [ ! -f "${SQLITE_INSTALL_DIR}/sqlite3.h" ]; then
     echo "Installation de SQLite ${SQLITE_VERSION}..."
     mkdir -p "${SQLITE_BUILD_DIR}"
 
@@ -1341,8 +1322,8 @@ if [ ! -f "${SQLITE_C}" ] || [ ! -f "${SQLITE_H}" ]; then
 
     echo "Préparation propre des sources SQLite ${SQLITE_VERSION}..."
     if ! babet_refresh_dependency_source "${SQLITE_INSTALL_DIR}" \
-            "${DOWNLOAD_DIR}/${SQLITE_ZIP}" "${SQLITE_DIR}" \
-            sqlite3.c sqlite3.h; then
+            "${DOWNLOAD_DIR}/${SQLITE_ZIP}" "." \
+            sqlite3mc_amalgamation.c sqlite3mc_amalgamation.h sqlite3.h; then
         echo "Échec : extraction des sources SQLite incomplète."
         exit 1
     fi
@@ -1549,6 +1530,7 @@ cmake "$SCRIPT_DIR" \
     -DLUA_LIB="$LUA_LIB" \
     -DLUA_INCLUDE="$LUA_INCLUDE" \
     -DOPENSSL_LIB="${OPENSSL_PATH}" \
+    -DOPENSSL_INCLUDE="${OPENSSL_BUILD_DIR}/${OPENSSL_DIR}/include" \
     -DCRYPTO_LIB="${CRYPTO_PATH}" \
     -DMINIZ_SRC="${MINIZ_C}" \
     -DMINIZ_INCLUDE="${MINIZ_INSTALL_DIR}" \

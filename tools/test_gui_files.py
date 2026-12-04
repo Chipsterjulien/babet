@@ -24,6 +24,16 @@ def main():
         for variant,defines in [('full',[]),('no-folder',['BABET_FAKE_GTK_NO_FOLDER_DIALOG']),('no-fit',['BABET_FAKE_GTK_NO_CONTENT_FIT']),('no-texture',['BABET_FAKE_GTK_NO_TEXTURE_FILE','BABET_FAKE_GTK_NO_CONTENT_FIT']),('unavailable',['BABET_FAKE_GTK_NO_FILE_DIALOG'])]:
             folder=tmp/variant;folder.mkdir();libraries[variant]=folder
             run([*shlex.split(os.getenv('CC','cc')),'-std=c99','-Wall','-Wextra','-Werror','-fPIC','-shared',*flags,*['-D'+d for d in defines],str(ROOT/'tests/gui/fake_gtk4_runtime.c'),'-o',str(folder/'libgtk-4.so.1')])
+        for mask in range(4):
+            log = tmp / f"clipboard-{mask}.log"
+            env = dict(os.environ, LD_LIBRARY_PATH=str(libraries['full']),
+                       BABET_FAKE_GTK_LOG=str(log), BABET_FAKE_GTK_CLIPBOARD_MASK=str(mask))
+            run([binary, str(ROOT/'tests/gui/private_data.lua'), str(mask)], env)
+            events = [line for line in log.read_text().splitlines() if line.startswith("clear-selection:")]
+            expected = [f"clear-selection:{name}" for bit, name in [(1, "clipboard"), (2, "primary")] if mask & bit]
+            assert events == expected, (events, expected)
+            passed += 1
+        print('[PASS] only locally owned selections are cleared; unavailable features fail closed')
         for mode in ['full','no-fit','no-texture']:
             env=dict(os.environ,LD_LIBRARY_PATH=str(libraries[mode]))
             result=run([binary,str(ROOT/'tests/gui/picture_contract.lua'),str(picture),mode,str(bad)],env)

@@ -22,6 +22,7 @@ extern "C"
 #include <memory>
 #include <new>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <stdexcept>
 
@@ -79,6 +80,7 @@ struct WidgetState
     void *handle_key = nullptr; // weak Lua handle lookup; never dereferenced
     lua_State *callback_thread = nullptr; // synchronous setters use their caller
     int resize_width=-1, resize_height=-1;
+    bool password_entry = false;
     bool drag_controller_attached = false;
     bool click_controller_attached = false;
     bool drag_source_controller_attached = false;
@@ -133,7 +135,6 @@ std::atomic_int g_live_widgets{0};
 std::atomic_int g_live_windows{0};
 std::atomic_bool g_run_active{false};
 std::atomic_bool g_quit_requested{false};
-bool g_initialized = false;
 unsigned int g_draw_depth = 0;
 WidgetState *g_deferred_widgets = nullptr;
 void *g_css_provider = nullptr;
@@ -228,7 +229,7 @@ void require_gui_initialized(lua_State *L, const char *api, bool deferred=false)
 {
     babet_runtime::require_main_thread(L, api);
     if (!deferred) require_not_drawing(L, api);
-    if (!g_initialized)
+    if (!detail::gtk4_initialized())
         luaL_error(L, "%s: call babet.gui.init() first", api);
     if (babet_curses::session_active())
         luaL_error(L, "%s: unavailable while a curses session is active", api);
@@ -1919,22 +1920,57 @@ int l_available(lua_State *L)
     return push_ok_protected(L);
 }
 
+// GApplication ID syntax, checked before dlopen can freeze process state.
+bool valid_application_id(std::string_view id) noexcept
+{
+    if (id.size() > 255)
+        return false;
+    bool at_start = true;
+    bool has_dot = false;
+    for (char c : id)
+    {
+        if (c == '.')
+        {
+            if (at_start) return false;
+            at_start = true;
+            has_dot = true;
+            continue;
+        }
+        const bool letter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+        const bool digit = c >= '0' && c <= '9';
+        if (!letter && c != '_' && c != '-' && !(digit && !at_start))
+            return false;
+        at_start = false;
+    }
+    return has_dot && !at_start;
+}
+
 int l_init(lua_State *L)
 {
-    if (!lua_arity_is(L, 0))
-        return luaL_error(L, "gui.init expects no arguments");
+    if (!lua_arity_between(L, 0, 1) || (!lua_isnoneornil(L, 1) && !lua_istable(L, 1)))
+        return luaL_error(L, "gui.init expects an optional options table");
     babet_runtime::require_main_thread(L, "gui.init");
     require_not_drawing(L, "gui.init");
-    if (g_initialized)
-        return push_ok_protected(L);
-    if (babet_curses::session_active())
+    const char *application_id = nullptr;
+    if (lua_istable(L, 1))
+    {
+        static const char *const keys[] = {"applicationId", nullptr};
+        file_option_keys(L, 1, keys, "gui.init");
+        file_raw_field(L, 1, "applicationId");
+        if (!lua_isnil(L, -1))
+        {
+            strict_c_string(L, -1, "gui.init applicationId", application_id);
+            if (!valid_application_id(application_id))
+                return luaL_error(L, "gui.init: invalid applicationId (expected a dotted ID such as org.example.Notes)");
+        }
+    }
+    if (!detail::gtk4_initialized() && babet_curses::session_active())
         return push_fail_protected(
             L, "babet.gui: cannot initialize GTK 4 while a curses session is active");
 
     std::string error;
-    if (!detail::gtk4_initialize(error))
+    if (!detail::gtk4_initialize(error, application_id))
         return push_fail_protected(L, error);
-    g_initialized = true;
     return push_ok_protected(L);
 }
 
@@ -2283,6 +2319,21 @@ int l_button(lua_State *L)
     return 1;
 }
 
+int l_clear_clipboard(lua_State *L)
+{
+    if (!lua_arity_is(L, 0)) return luaL_error(L, "gui.clearClipboard expects no arguments");
+    babet_runtime::require_main_thread(L, "gui.clearClipboard");
+    if (!detail::gtk4_initialized()) return push_fail_protected(L, "babet.gui: no display");
+    require_gui_initialized(L, "gui.clearClipboard");
+    void *display = detail::gdk4_display_get_default();
+    if (!display) return push_fail_protected(L, "babet.gui: no display");
+    int result = detail::gtk4_clear_clipboard(display);
+    if (result < 0) return push_fail_protected(L, "babet.gui: cannot clear clipboard");
+    lua_pushboolean(L, result);
+    lua_pushnil(L);
+    return 2;
+}
+
 int l_entry(lua_State *L)
 {
     if (!lua_arity_between(L, 0, 1) ||
@@ -2291,9 +2342,21 @@ int l_entry(lua_State *L)
     require_gui_initialized(L, "gui.entry");
     const char *text = "";
     const char *placeholder = "";
-    bool editable = true;
+    bool editable = true, password = false, peek = true;
     if (lua_type(L, 1) == LUA_TTABLE)
     {
+        const char *keys[] = {"text", "placeholder", "editable", "password", "peek", nullptr};
+        file_option_keys(L, 1, keys, "gui.entry");
+        file_raw_field(L, 1, "password");
+        if (!lua_isnoneornil(L, -1)) {
+            luaL_checktype(L, -1, LUA_TBOOLEAN);
+            password = lua_toboolean(L, -1);
+        }
+        file_raw_field(L, 1, "peek");
+        if (!lua_isnoneornil(L, -1)) {
+            luaL_checktype(L, -1, LUA_TBOOLEAN);
+            peek = lua_toboolean(L, -1);
+        }
         // Keep option strings on the stack until GTK has copied them, even
         // when a finalizer mutates the caller's options table.
         lua_pushliteral(L, "text");
@@ -2314,16 +2377,19 @@ int l_entry(lua_State *L)
         }
     }
 
+    if (password && !detail::gtk4_password_available()) return push_fail_protected(L, "unsupported");
     push_empty_widget_userdata(L);
-    void *entry = detail::gtk4_entry_new();
+    void *entry = password ? detail::gtk4_password_new(peek) : detail::gtk4_entry_new();
     const int result = push_native_widget(L, WidgetKind::entry, entry, true);
     if (result != 1)
         return result;
     detail::gtk4_editable_set_text(entry, text);
-    detail::gtk4_entry_set_placeholder(entry, placeholder);
+    if (password) detail::gtk4_password_placeholder(entry, placeholder);
+    else detail::gtk4_entry_set_placeholder(entry, placeholder);
     detail::gtk4_editable_set_editable(entry, editable);
 
     auto *userdata = static_cast<WidgetUserdata *>(lua_touserdata(L, -1));
+    userdata->state->password_entry = password;
     const detail::GtkCallback callbacks[] = {
         gtk_callback(&entry_changed), gtk_callback(&entry_activated)};
     const char *signals[] = {"changed", "activate"};
@@ -4126,7 +4192,8 @@ int entry_set_placeholder(lua_State *L)
     WidgetState *state = check_kind(L, 1, WidgetKind::entry, "gui entry:setPlaceholder");
     const char *text = nullptr;
     strict_c_string(L, 2, "gui entry:setPlaceholder", text);
-    detail::gtk4_entry_set_placeholder(state->native, text);
+    if (state->password_entry) detail::gtk4_password_placeholder(state->native, text);
+    else detail::gtk4_entry_set_placeholder(state->native, text);
     return push_ok_protected(L);
 }
 
@@ -4753,6 +4820,8 @@ void register_gui(lua_State *L)
         lua_setfield(L, -2, "setVAlign");
         lua_pushcfunction(L, gui_lua_boundary<picture_set_file>);
         lua_setfield(L, -2, "setFile");
+        lua_pushcfunction(L, gui_lua_boundary<picture_set_data>);
+        lua_setfield(L, -2, "setData");
         lua_pushcfunction(L, gui_lua_boundary<picture_set_fit>);
         lua_setfield(L, -2, "setContentFit");
         lua_pushcfunction(L, gui_lua_boundary<picture_set_shrink>);
@@ -4889,6 +4958,8 @@ void register_gui(lua_State *L)
     lua_setfield(L, -2, "available");
     lua_pushcfunction(L, gui_lua_boundary<l_init>);
     lua_setfield(L, -2, "init");
+    lua_pushcfunction(L, gui_lua_boundary<l_clear_clipboard>);
+    lua_setfield(L, -2, "clearClipboard");
     lua_pushcfunction(L, gui_lua_boundary<l_set_css>);
     lua_setfield(L, -2, "setCss");
     lua_pushcfunction(L, gui_lua_boundary<l_window>);

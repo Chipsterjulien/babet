@@ -389,6 +389,8 @@ static void set_text(FakeWidget *w, const char *text)
 
 void gtk_disable_setlocale(void) { log_line("disable_setlocale", NULL); }
 int gtk_init_check(void) { log_line("init_check", NULL); return 1; }
+void g_set_prgname(const char *name) { log_line("prgname:", name); }
+void gtk_window_set_default_icon_name(const char *name) { log_line("default-icon:", name); }
 
 void *gtk_window_new(void) { return make_widget(1, NULL); }
 void gtk_window_set_title(void *p, const char *t) { (void)p; log_line("title:", t); }
@@ -1770,3 +1772,29 @@ int g_main_context_iteration(void *context, int may_block)
 unsigned int g_timeout_add(unsigned int milliseconds, FakeSourceCallback cb, void *data)
 { (void)milliseconds; (void)cb; (void)data; return next_source_id++; }
 int g_source_remove(unsigned int source_id) { return source_id != 0; }
+
+/* Separate selection owners let the regression distinguish local and foreign data. */
+static int clipboard_mask = -1;
+static int cleared_clipboards;
+static int fake_clipboards[2];
+void *gdk_display_get_clipboard(void *d) { (void)d; return &fake_clipboards[0]; }
+void *gdk_display_get_primary_clipboard(void *d) { (void)d; return &fake_clipboards[1]; }
+int gdk_clipboard_is_local(void *clip)
+{
+    const char *setting = getenv("BABET_FAKE_GTK_CLIPBOARD_MASK");
+    if (clipboard_mask < 0) clipboard_mask = setting ? atoi(setting) : 0;
+    return (clipboard_mask & (clip == &fake_clipboards[0] ? 1 : 2)) != 0;
+}
+void *gdk_clipboard_get_content(void *clip)
+{
+    int mask = clip == &fake_clipboards[0] ? 1 : 2;
+    return gdk_clipboard_is_local(clip) && !(cleared_clipboards & mask) ? clip : NULL;
+}
+int gdk_clipboard_set_content(void *clip, void *content)
+{
+    int mask = clip == &fake_clipboards[0] ? 1 : 2;
+    if (!gdk_clipboard_is_local(clip) || content) abort();
+    cleared_clipboards |= mask;  /* GTK can retain ownership after clearing. */
+    log_line("clear-selection:", mask == 1 ? "clipboard" : "primary");
+    return 1;
+}

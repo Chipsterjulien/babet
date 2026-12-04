@@ -9,6 +9,23 @@ may affect existing scripts.
 
 ## [Unreleased]
 
+## [2.37.0] - 2026-11-29
+
+- Added `babet.crypto` for Argon2id, HKDF-SHA256, random bytes and AES-256-GCM on strings and files.
+- SQLite3 Multiple Ciphers 2.5.1 (SQLite 3.53.4) adds binary keys, key rotation and encrypted backups.
+- Keyed SQLite connections keep temporary tables and sort data in memory. Encrypted backups inherit the source cipher unless the caller selects another.
+- GTK supports password fields, in-memory images and clearing locally owned selections. Added Linux `babet.setDumpable`.
+
+## [2.36.0] - 2026-11-27
+
+- `gui.init {applicationId = "org.example.Notes"}` gives GTK windows a desktop
+  identity on Wayland and X11 and a matching default icon name. The free-notes
+  example includes a launcher and per-user icon installation instructions.
+- `gui.init(nil)` and `gui.init({})` behave like `gui.init()`, including when
+  reusing an already configured desktop identity.
+- A repeated `gui.init()` now returns the display error while GTK has no
+  default display, even if GTK reports that it has initialized.
+
 ## [2.35.0] - 2026-11-11
 
 ### GUI applications and runtime resources

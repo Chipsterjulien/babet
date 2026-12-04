@@ -17,11 +17,18 @@ liblzma, libbz2, libzstd, RE2, Abseil, nlohmann/json, cpp-httplib et
 tomlplusplus sont liés statiquement : un seul binaire, sans dépendance système
 autre que glibc.
 
-Version actuelle : **2.35.0**. Voir le
+Version actuelle : **2.37.0**. Voir le
 [journal des modifications français](CHANGELOG.fr.md) ou le
 [changelog anglais](CHANGELOG.md).
 
 La [vue d'ensemble de l'architecture](ARCHITECTURE.fr.md) résume les rôles de `--create-exe`, des plugins natifs, de `libbabet` et de la GUI système optionnelle.
+
+Babet 2.37.0 ajoute le chiffrement des chaînes et des fichiers, les bases et sauvegardes SQLite chiffrées et la saisie de mots de passe. Voir le [module de chiffrement](docs/fr/modules/crypto.md).
+
+Babet 2.36.0 permet à une application Lua de déclarer son identifiant avec
+`gui.init {applicationId = "org.example.Notes"}`. Le bureau peut alors associer
+ses fenêtres au lanceur et afficher son icône dans le dock et dans Alt+Tab.
+Voir [Identité et icône de l’application](docs/fr/modules/gui.md#identité-et-icône-de-lapplication).
 
 Babet 2.35.0 ajoute les [minuteries GUI, callbacks de fin de processus et sélection de dossier](docs/fr/modules/gui.md),
 les tracebacks avec `gui.onError`, les notifications de redimensionnement et

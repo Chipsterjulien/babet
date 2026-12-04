@@ -623,3 +623,7 @@ end
   pas le processus entier.
 - Pour les comptes système, consulte le module
   [User - utilisateurs système](user.md).
+
+## babet.setDumpable(enabled)
+
+Sous Linux, `babet.setDumpable(false)` désactive les dumps du processus avec `PR_SET_DUMPABLE` et met les limites souple et dure de `RLIMIT_CORE` à zéro. Le noyau restreint alors l’attachement d’un débogueur ordinaire et l’accès à certains fichiers de `/proc/PID`. Les threads partagent ces réglages. Un enfant hérite des limites de ressources et les conserve après `exec`. Le drapeau dumpable suit les règles distinctes de `execve`. `setDumpable(true)` réactive ce drapeau sans relever les limites. Un collecteur de dumps par tube peut ignorer `RLIMIT_CORE` si le processus redevient dumpable. Le booléen est strict. La fonction renvoie `true, nil` ou `nil, err`. Si le second appel système échoue, le drapeau a déjà été désactivé.

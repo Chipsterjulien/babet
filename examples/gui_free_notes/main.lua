@@ -1,7 +1,7 @@
 -- Démonstration Babet GTK4 : notes posées librement, checklist et progression.
 -- Exécuter sur un bureau GTK4 : babet examples/gui_free_notes/main.lua
 local gui = babet.gui
-local ok, err = gui.init()
+local ok, err = gui.init {applicationId = "io.github.chipsterjulien.BabetNotes"}
 assert(ok, err)
 
 local window = assert(gui.window {title = "Notes libres — démo Babet", width = 940, height = 620})

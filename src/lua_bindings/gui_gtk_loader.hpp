@@ -119,7 +119,8 @@ bool gtk4_dialog_dismissed(void *) noexcept;
 bool gtk4_load(std::string &error);
 
 // Initialise GTK avec la politique Babet : disable_setlocale avant init_check.
-bool gtk4_initialize(std::string &error);
+bool gtk4_initialize(std::string &error, const char *application_id = nullptr);
+bool gtk4_initialized() noexcept;
 bool gtk4_loaded() noexcept;
 
 // Surface GTK 4 volontairement étroite. Les types toolkit restent opaques dans
@@ -255,6 +256,12 @@ void gtk4_popover_set_pointing_to(void *popover, int x, int y, int width, int he
 void gtk4_popover_popup(void *popover) noexcept;
 void gtk4_popover_popdown(void *popover) noexcept;
 void gtk4_popover_present(void *popover) noexcept;
+bool gtk4_password_available() noexcept;
+void *gtk4_password_new(bool peek) noexcept;
+void gtk4_password_placeholder(void *entry, const char *text) noexcept;
+bool gtk4_texture_bytes_available() noexcept;
+void *gtk4_texture_from_bytes(const void *data, std::size_t n, void **error) noexcept;
+int gtk4_clear_clipboard(void *display) noexcept;
 void *gtk4_entry_new() noexcept;
 void gtk4_entry_set_placeholder(void *entry, const char *text) noexcept;
 void gtk4_editable_set_text(void *entry, const char *text) noexcept;

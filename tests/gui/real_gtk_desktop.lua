@@ -1,5 +1,6 @@
 local gui = assert(babet.gui)
-assert(gui.init())
+assert(gui.init {applicationId = "org.example.BabetDesktopProbe"})
+assert(gui.init(nil))
 
 local window = assert(gui.window {title = "Babet real GTK desktop probe", width = 720, height = 420})
 assert(window:setIconName("document-edit-symbolic"))

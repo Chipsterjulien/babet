@@ -2,7 +2,7 @@
 
 # `babet.sqlite` — base de données SQL embarquée
 
-`babet.sqlite` embarque SQLite 3.53.1 et expose une API Lua complète mais
+`babet.sqlite` embarque SQLite 3.53.4 (SQLite3 Multiple Ciphers 2.5.1) et expose une API Lua complète mais
 volontairement compacte : connexions en lecture/écriture ou lecture seule,
 clés étrangères par connexion, compteurs de changements, exécution SQL
 directe, itérateurs paresseux, statements préparés réutilisables, transactions
@@ -1123,3 +1123,33 @@ Les éléments suivants ne sont volontairement pas implémentés :
 
 Les savepoints SQL bruts et `VACUUM INTO` restent accessibles. FTS5 et R-Tree
 ne sont pas activés dans la compilation embarquée actuelle.
+
+## Chiffrement des bases et des sauvegardes
+
+`babet.sqlite.encryption` décrit la bibliothèque (`library`, `version`) et donne la liste `ciphers`. La distribution 2.37.0 fournit SQLite3 Multiple Ciphers 2.5.1 avec `chacha20` (défaut) et `sqlcipher`. Un build utilisant SQLite standard ne publie pas ce champ.
+
+```lua
+local db = assert(babet.sqlite.open("notes.db", {
+    key = db_key, cipher = "chacha20", wal = true, foreign_keys = true
+}))
+assert(db:backup("notes-backup.db", {key = backup_key}))
+```
+
+La clé contient de 1 à 1 024 octets, y compris NUL. Elle est remise directement au moteur, qui applique les réglages de dérivation propres au chiffrement. La même clé et le même nom de chiffrement sont nécessaires à la réouverture. Babet enregistre le type de chiffrement de la connexion. SQLite3MC conserve son contexte de clé jusqu’à la fermeture. Une clé vide, une clé pour `:memory:` ou `cipher` seul lèvent une erreur Lua. Un chiffrement inconnu renvoie `nil, err`.
+
+L’ouverture applique la clé avant la vérification du schéma, les options de connexion et le WAL. Une mauvaise clé donne `nil, "sqlite.open: wrong key or not an encrypted database"`. L’option `readonly=true` accepte une clé. Sans clé, une base chiffrée échoue lors de la première lecture du schéma, ou plus tôt si une option comme `wal` provoque cette lecture. Le chiffrement couvre les pages de la base et du WAL. En cas de succès, `sqlite.open` renvoie la connexion comme unique valeur.
+
+À chaque ouverture avec clé, y compris en lecture seule, Babet applique `PRAGMA temp_store=MEMORY` avant de lire le schéma. Avec la distribution Babet, les tables et index temporaires ainsi que les fichiers de travail des tris sont ainsi conservés en mémoire. Un tri volumineux peut donc demander davantage de RAM. Si le script rétablit `FILE`, ces fichiers de travail peuvent contenir des données en clair. Le réglage porte sur cette connexion. Les journaux et le swap du système relèvent de mécanismes distincts. [Documentation SQLite sur les fichiers temporaires](https://www.sqlite.org/tempfiles.html)
+
+Une connexion ouverte sans clé utilise le réglage habituel de SQLite. `rekey` conserve les objets TEMP et la politique de la connexion en cours. Pour migrer une copie en clair, choisir `PRAGMA temp_store=MEMORY` dès son ouverture et avant la création de tout objet TEMP. Changer ce réglage supprime les objets TEMP existants. [Documentation de temp_store](https://www.sqlite.org/pragma.html#pragma_temp_store)
+
+| Opération | Résultat |
+| --- | --- |
+| `db:backup(path, {key = k, cipher = nom})` depuis une base chiffrée | Sauvegarde chiffrée avec la clé fournie. Sans `cipher`, la sauvegarde utilise le chiffrement de la source, même avec une autre clé. Pour changer aussi de chiffrement, Babet copie les pages dans un temporaire chiffré par la clé de destination, convertit ce temporaire, puis le rouvre avant publication. |
+| Sauvegarde d’une base chiffrée sans clé de destination | `nil, "sqlite.backup: the source database is encrypted; pass opts.key"`. |
+| Copie directe entre formats clair et chiffré | Les formats sont incompatibles pour le moteur de sauvegarde. Migrer une copie avec `rekey`. |
+| `copy:rekey(key, {cipher = nom})` | Chiffre la copie ou renouvelle sa clé. Sans nom, conserve le chiffrement existant, ou choisit `chacha20` pour une base en clair. |
+| `copy:rekey(false)` | Déchiffre la copie. Une réouverture sans clé lit ensuite la base. |
+| `VACUUM INTO` depuis une base chiffrée | SQLite3MC conserve la clé dans la copie par défaut. Utiliser `db:backup` pour passer une autre clé sans l’inscrire dans du SQL. |
+
+Pour migrer une base en clair active, en produire une sauvegarde cohérente, ouvrir cette copie, passer son journal en `DELETE`, puis appeler `copy:rekey(key)` hors transaction. La conversion initiale en mode WAL est refusée. Pour changer de clé en WAL, SQLite3MC conserve le sel des pages. Une conversion peut utiliser `VACUUM` et demander jusqu’à trois fois la taille du fichier. Fermer et relire la copie avec la nouvelle clé avant de la publier. Le remplacement du fichier SQLite doit se faire une fois les connexions fermées et les journaux associés pris en compte.

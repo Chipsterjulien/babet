@@ -17,7 +17,13 @@ Linux. Ce manuel est organisé par besoin et par module : la table des matières
 ci-dessous indique non seulement le nom technique du module, mais aussi les
 fonctionnalités qu’il contient.
 
-Documentation de **Babet 2.35.0**.
+Documentation de **Babet 2.37.0**.
+
+Babet 2.37.0 ajoute le chiffrement des chaînes et des fichiers, les bases et sauvegardes SQLite chiffrées et la saisie de mots de passe. Voir le [module de chiffrement](modules/crypto.md).
+
+Babet 2.36.0 ajoute l’option `applicationId` à `gui.init`. L’exemple Notes
+libres montre comment installer le lanceur et l’icône d’une application Lua.
+Voir [Identité et icône de l’application](modules/gui.md#identité-et-icône-de-lapplication).
 
 Babet 2.35.0 ajoute les [minuteries GUI, callbacks de fin de processus et sélection de dossier](modules/gui.md),
 les tracebacks avec `gui.onError`, les notifications de redimensionnement et

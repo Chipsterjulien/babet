@@ -5,6 +5,7 @@
 #include "../lua_bindings/archive.hpp"
 #endif
 #include "../lua_bindings/base64.hpp"
+#include "../lua_bindings/crypto.hpp"
 #ifndef BABET_SIZE_EXPERIMENT_NO_OPENSSL_HASHING
 #include "../lua_bindings/blake2b.hpp"
 #include "../lua_bindings/blake2s.hpp"
@@ -354,6 +355,9 @@ void register_babet(lua_State *L, NativePluginRuntime *plugin_runtime,
 
     // Sous-table babet.base64 (RFC 4648, chaînes binaires).
     register_base64(L);
+#if !defined(BABET_SIZE_EXPERIMENT_NO_NETWORK) || !defined(BABET_SIZE_EXPERIMENT_NO_OPENSSL_HASHING)
+    register_crypto(L);
+#endif
 
 #ifndef BABET_SIZE_EXPERIMENT_NO_ARCHIVE_COMPRESSION
     // Sous-table babet.compression (flux gzip/xz/bzip2/zstd autonomes).

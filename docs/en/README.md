@@ -15,7 +15,13 @@ Babet is a standalone Lua binary for Linux scripting and automation. This
 manual is organised by need and by module: the tables below describe both the
 technical chapter name and the features it contains.
 
-Documentation for **Babet 2.35.0**.
+Documentation for **Babet 2.37.0**.
+
+Babet 2.37.0 adds authenticated string and file encryption, encrypted SQLite databases and backups, and password entries. See the [encryption module](modules/crypto.md).
+
+Babet 2.36.0 adds the `applicationId` option to `gui.init`. The
+free-notes example shows how to install a launcher and icon for a Lua application.
+See [Desktop identity and icon](modules/gui.md#desktop-identity-and-icon).
 
 Babet 2.35.0 adds [GUI timers, process-completion callbacks and directory selection](modules/gui.md),
 callback tracebacks with `gui.onError`, window resize notifications and

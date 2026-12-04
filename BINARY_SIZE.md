@@ -327,3 +327,15 @@ linux-armhf    9,861,000 bytes
 Future size work should start from these native measurements and should not
 reopen the completed Candidate 8–11 optimisation campaign without new evidence
 of meaningful unexplained growth.
+
+## Babet 2.37.0 encryption on Linux x86_64
+
+Local comparison with GNU strip, GCC 14.2.0, the production section-GC settings and statically linked OpenSSL 3.5.8. File sizes refer to the stripped CLI. The second row is a comparison build using the previous plain SQLite amalgamation.
+
+| Build | Bytes |
+| --- | ---: |
+| Babet 2.36.0, SQLite 3.53.1 | 13,862,920 |
+| Babet 2.37.0, plain SQLite 3.53.1 | 13,936,712 |
+| Babet 2.37.0, SQLite3MC 2.5.1 with chacha20 and sqlcipher | 14,120,264 |
+
+The full change costs 257,344 bytes (251.3 KiB, 1.86%) in this build. Switching the 2.37 tree from plain SQLite 3.53.1 to the SQLite3MC amalgamation and encrypted bindings accounts for 183,552 bytes of that difference. Sizes depend on the compiler, architecture and linker.

@@ -1,5 +1,5 @@
 #!/bin/bash
-set -u
+set -eu
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 LUA_VERSION="$(awk -F'"' '/^LUA_VERSION="/ { print $2; exit }' \
@@ -43,3 +43,13 @@ fi
     "${LUA_LIB}" "${SYSTEM_LIBS[@]}" \
     -o "${TMP_ROOT}/lua_longjmp_oom_selftest"
 "${TMP_ROOT}/lua_longjmp_oom_selftest"
+
+OPENSSL_VERSION="$(awk -F'"' '/^OPENSSL_VERSION="/ { print $2; exit }' "${ROOT_DIR}/build_local.sh")"
+OPENSSL_ROOT="${ROOT_DIR}/build/openssl/openssl-${OPENSSL_VERSION}"
+"${CXX_BIN}" "${FLAGS[@]}" \
+    -I"${ROOT_DIR}/src/lua_bindings" -I"${LUA_ROOT}" -I"${OPENSSL_ROOT}/include" \
+    "${ROOT_DIR}/tests/crypto/decrypt_oom.cpp" \
+    "${ROOT_DIR}/src/lua_bindings/crypto.cpp" "${ROOT_DIR}/src/project_core/atomic_file.cpp" \
+    "${LUA_LIB}" "${OPENSSL_ROOT}/libcrypto.a" "${SYSTEM_LIBS[@]}" \
+    -o "${TMP_ROOT}/decrypt_oom_selftest"
+"${TMP_ROOT}/decrypt_oom_selftest" "${ROOT_DIR}/tests/crypto/fixtures/stream_v1_multi.bin"

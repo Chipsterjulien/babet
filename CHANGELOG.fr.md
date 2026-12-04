@@ -9,6 +9,23 @@ nouveau contrat ou une règle opérationnelle peut affecter les scripts existant
 
 ## [Non publié]
 
+## [2.37.0] - 2026-11-29
+
+- Ajout de `babet.crypto` pour Argon2id, HKDF-SHA256, l’aléa et AES-256-GCM sur chaînes ou fichiers.
+- SQLite3 Multiple Ciphers 2.5.1 (SQLite 3.53.4) apporte les clés binaires, la rotation et les sauvegardes chiffrées.
+- Les connexions SQLite ouvertes avec une clé gardent les tables temporaires et les tris en mémoire. Une sauvegarde chiffrée hérite du chiffrement de sa source, sauf choix explicite.
+- GTK accepte les mots de passe, les images en mémoire et l’effacement des sélections locales. Linux expose `babet.setDumpable`.
+
+## [2.36.0] - 2026-11-27
+
+- `gui.init {applicationId = "org.example.Notes"}` associe les fenêtres GTK à
+  leur application sous Wayland et X11 et définit leur nom d’icône par défaut.
+  La démo Notes libres fournit un lanceur et la procédure d’installation de son icône.
+- `gui.init(nil)` et `gui.init({})` ont le même effet que `gui.init()`, y
+  compris lorsqu’un identifiant a déjà été choisi.
+- Après un échec d’ouverture de l’affichage, un nouvel appel à `gui.init()`
+  renvoie l’erreur tant que GTK n’a aucun affichage par défaut.
+
 ## [2.35.0] - 2026-11-11
 
 ### Applications GUI et ressources du runtime

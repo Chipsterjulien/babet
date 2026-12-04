@@ -573,7 +573,11 @@ if ! python3 "${SCRIPT_DIR}/tools/test_pipeline_completed_cleanup.py" "${BINARY}
     exit 1
 fi
 
-print_preflight_stage "Régression — GTK4 système réel sous Xvfb (optionnelle)"
+print_preflight_stage "Régression — GTK4 système réel sous Weston et Xvfb (optionnelle)"
+if ! python3 "${SCRIPT_DIR}/tools/test_gui_wayland_identity.py" "${BINARY}"; then
+    echo "ÉCHEC : l'identité des fenêtres sous Wayland est incorrecte."
+    exit 1
+fi
 if ! python3 "${SCRIPT_DIR}/tools/test_gui_real_gtk.py" "${BINARY}"; then
     echo "ÉCHEC : la régression optionnelle contre le vrai GTK4 a échoué."
     exit 1
@@ -632,6 +636,12 @@ else
         echo "ÉCHEC : la régression runtime d'embedding C/libbabet a échoué."
         exit 1
     fi
+fi
+
+print_preflight_stage "Régression — chiffrement, SQLite3MC et fichiers authentifiés"
+if ! python3 "${SCRIPT_DIR}/tools/test_encryption.py" "${BINARY}"; then
+    echo "ÉCHEC : la régression chiffrement a échoué."
+    exit 1
 fi
 
 print_preflight_stage "Régression — plugins natifs C/C++"

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Babet Notes
+Name[fr]=Notes libres
+Exec=babet-notes
+Icon=io.github.chipsterjulien.BabetNotes
+StartupWMClass=io.github.chipsterjulien.BabetNotes
+Terminal=false
+Categories=Utility;

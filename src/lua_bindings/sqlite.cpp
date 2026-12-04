@@ -16,7 +16,11 @@ extern "C"
 #include "lauxlib.h"
 }
 
+#ifdef BABET_SQLITE3MC
+#include "sqlite3mc_amalgamation.h"
+#else
 #include "sqlite3.h"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -68,6 +72,7 @@ namespace
     struct Db
     {
         sqlite3 *handle;
+        int cipher = 0; // SQLite3MC index; zero for plaintext. No key copy.
         bool transaction_helper_active;
         unsigned int savepoint_depth;
         unsigned long long savepoint_sequence;
@@ -277,7 +282,54 @@ namespace
     // Parsing des opts pour open
     // ============================================================
 
-    struct OpenOpts
+    // Key bytes stay rooted on the Lua stack until SQLite3MC has copied them.
+    struct KeyOptions {
+        const char *key = nullptr;
+        int length = 0;
+        const char *cipher = nullptr;
+    };
+
+    void read_key(lua_State *L, int idx, KeyOptions &opts) {
+        luaL_checktype(L, idx, LUA_TSTRING);
+        size_t n;
+        opts.key = lua_tolstring(L, idx, &n);
+        if (n == 0 || n > 1024) luaL_error(L, "sqlite: key must contain 1 to 1024 bytes");
+        opts.length = static_cast<int>(n);
+    }
+
+    void read_key_options(lua_State *L, int idx, KeyOptions &opts, bool positional = false) {
+        if (!positional) {
+            lua_pushliteral(L, "key");
+            lua_rawget(L, idx);
+            if (!lua_isnil(L, -1)) read_key(L, -1, opts);
+        }
+        lua_pushliteral(L, "cipher");
+        lua_rawget(L, idx);
+        if (!lua_isnil(L, -1)) {
+            if (!opts.key) luaL_error(L, "sqlite: cipher requires a key");
+            luaL_checktype(L, -1, LUA_TSTRING);
+            size_t n;
+            opts.cipher = lua_tolstring(L, -1, &n);
+            if (std::memchr(opts.cipher, 0, n)) luaL_error(L, "sqlite: cipher contains NUL");
+        }
+    }
+
+#ifdef BABET_SQLITE3MC
+    int cipher_index(const KeyOptions &opts, int fallback = 0) {
+        if (opts.cipher) return sqlite3mc_cipher_index(opts.cipher);
+        return fallback ? fallback : sqlite3mc_cipher_index("chacha20");
+    }
+
+    int apply_key(sqlite3 *db, const KeyOptions &opts, int cipher) {
+        if (sqlite3mc_config(db, "default:cipher", cipher) != cipher) return SQLITE_ERROR;
+        int rc = sqlite3_key_v2(db, "main", opts.key, opts.length);
+        if (rc != SQLITE_OK) return rc;
+        // Fresh keyed connection: keep sort runs, TEMP tables and indices in RAM.
+        return sqlite3_exec(db, "PRAGMA temp_store=MEMORY", nullptr, nullptr, nullptr);
+    }
+#endif
+
+    struct OpenOpts : KeyOptions
     {
         bool wal;
         bool readonly;
@@ -319,6 +371,8 @@ namespace
             size_t key_len = 0;
             const char *key = lua_tolstring(L, -2, &key_len);
             const bool known =
+                std::string_view(key, key_len) == "key" ||
+                std::string_view(key, key_len) == "cipher" ||
                 (key_len == 3 && std::memcmp(key, "wal", 3) == 0) ||
                 (key_len == 8 &&
                  std::memcmp(key, "readonly", 8) == 0) ||
@@ -418,10 +472,11 @@ namespace
                 "sqlite.open: readonly=true cannot be combined with wal=true");
         }
 
+        read_key_options(L, idx, opts);
         return opts;
     }
 
-    struct BackupOpts
+    struct BackupOpts : KeyOptions
     {
         double timeout_seconds;
         int pages_per_step;
@@ -462,6 +517,8 @@ namespace
             size_t key_len = 0;
             const char *key = lua_tolstring(L, -2, &key_len);
             const bool known =
+                std::string_view(key, key_len) == "key" ||
+                std::string_view(key, key_len) == "cipher" ||
                 (key_len == 7 &&
                  std::memcmp(key, "timeout", 7) == 0) ||
                 (key_len == 14 &&
@@ -589,6 +646,7 @@ namespace
         }
         lua_pop(L, 1);
 
+        read_key_options(L, idx, opts);
         return opts;
     }
 
@@ -3093,6 +3151,14 @@ namespace
             return push_sqlite_fail(L, "connection closed");
         }
 
+#ifdef BABET_SQLITE3MC
+        if (db->cipher && !opts.key)
+            return push_fail_protected(L, "sqlite.backup: the source database is encrypted; pass opts.key");
+        const int cipher = opts.key ? cipher_index(opts, db->cipher) : 0;
+        if (cipher < 0) return push_fail_protected(L, std::string("sqlite.backup: unknown cipher ") + opts.cipher);
+#else
+        if (opts.key) return push_fail_protected(L, "sqlite.backup: encryption unavailable");
+#endif
         std::string destination_path;
         std::string error;
         if (!lua_string_without_nul(L, 2, destination_path,
@@ -3137,6 +3203,15 @@ namespace
                 L, "backup destination open failed: " +
                        sqlite_connection_error(destination_db.get(), rc));
         }
+#ifdef BABET_SQLITE3MC
+        // Online backup copies whole pages, including their reserved bytes. Some
+        // SQLite3MC cipher pairs otherwise report success with unreadable pages.
+        // Stage in the source format using only the requested destination key.
+        const bool change_cipher = db->cipher && db->cipher != cipher;
+        const int staging_cipher = change_cipher ? db->cipher : cipher;
+        if (opts.key && (rc = apply_key(destination_db.get(), opts, staging_cipher)) != SQLITE_OK)
+            return push_sqlite_fail(L, "backup destination key: " + sqlite_connection_error(destination_db.get(), rc));
+#endif
         rc = sqlite3_extended_result_codes(destination_db.get(), 1);
         if (rc != SQLITE_OK)
         {
@@ -3175,6 +3250,8 @@ namespace
             destination_db.get(), "main", db->handle, "main");
         if (!raw_backup)
         {
+            if (std::strstr(sqlite3_errmsg(destination_db.get()), "incompatible source and target"))
+                return push_fail_protected(L, "sqlite.backup: incompatible databases; use db:rekey on a copy");
             return push_sqlite_fail(
                 L, "backup initialization failed: " +
                        sqlite_connection_error(
@@ -3250,12 +3327,31 @@ namespace
                    "handler: " + error);
         }
 
+#ifdef BABET_SQLITE3MC
+        if (change_cipher) {
+            if (sqlite3mc_config(destination_db.get(), "cipher", cipher) != cipher)
+                return push_fail_protected(L, "sqlite.backup: cannot select destination cipher");
+            rc = sqlite3_rekey_v2(destination_db.get(), "main", opts.key, opts.length);
+            if (rc != SQLITE_OK)
+                return push_sqlite_fail(L, "backup destination rekey: " + sqlite_connection_error(destination_db.get(), rc));
+        }
+#endif
         if (!destination_db.close(error))
         {
             return push_sqlite_fail(
                 L, "backup destination close failed: " + error);
         }
 
+#ifdef BABET_SQLITE3MC
+        if (opts.key) {
+            SqliteHandleGuard verify;
+            rc = sqlite3_open_v2(destination.sqlite_path().c_str(), verify.out(), SQLITE_OPEN_READONLY, nullptr);
+            if (rc == SQLITE_OK) rc = apply_key(verify.get(), opts, cipher);
+            if (rc == SQLITE_OK)
+                rc = sqlite3_exec(verify.get(), "SELECT count(*) FROM sqlite_schema", nullptr, nullptr, nullptr);
+            if (rc != SQLITE_OK) return push_fail_protected(L, "sqlite.backup: cannot reopen encrypted backup");
+        }
+#endif
         if (!destination.synchronize(error))
         {
             return push_sqlite_fail(
@@ -3298,6 +3394,14 @@ namespace
         // Parse opts first: it may raise a Lua error. No owning C++ string is
         // alive yet, so the longjmp cannot bypass a string destructor.
         OpenOpts opts = parse_open_opts(L, 2);
+        if (opts.key && lua_rawlen(L, 1) == 8 && std::memcmp(lua_tostring(L, 1), ":memory:", 8) == 0)
+            return luaL_error(L, "sqlite.open: key requires an on-disk database");
+#ifdef BABET_SQLITE3MC
+        const int cipher = opts.key ? cipher_index(opts) : 0;
+        if (cipher < 0) return push_fail_protected(L, std::string("sqlite.open: unknown cipher ") + opts.cipher);
+#else
+        if (opts.key) return push_fail_protected(L, "sqlite.open: encryption unavailable");
+#endif
 
         // Construire le propriétaire vide et poser __gc avant d'acquérir la
         // connexion native. sqlite3_open() écrit ensuite directement dans le
@@ -3338,6 +3442,21 @@ namespace
             return push_sqlite_fail(L, msg);
         }
 
+#ifdef BABET_SQLITE3MC
+        if (opts.key) {
+            rc = apply_key(db->handle, opts, cipher);
+            if (rc == SQLITE_OK) rc = sqlite3_exec(db->handle, "SELECT count(*) FROM sqlite_schema", nullptr, nullptr, nullptr);
+            if (rc != SQLITE_OK) {
+                std::string error = (rc & 255) == SQLITE_NOTADB
+                    ? "sqlite.open: wrong key or not an encrypted database"
+                    : "sqlite.open: " + std::string(sqlite3_errmsg(db->handle));
+                sqlite3_close_v2(db->handle);
+                db->handle = nullptr;
+                return push_fail_protected(L, error);
+            }
+            db->cipher = cipher;
+        }
+#endif
         // Appliquer busy_timeout AVANT WAL : si WAL bloque sur lock,
         // on veut le retry automatique.
         if (opts.busy_timeout_ms > 0)
@@ -3395,6 +3514,38 @@ namespace
     // Construction de la métatable + sous-table babet.sqlite
     // ============================================================
 
+#ifdef BABET_SQLITE3MC
+    int db_rekey(lua_State *L) {
+        if (!lua_arity_between(L, 2, 3)) return luaL_error(L, "sqlite.rekey: expected key or false and optional options");
+        Db *db = check_db(L, 1);
+        KeyOptions opts;
+        if (!lua_isboolean(L, 2) || lua_toboolean(L, 2)) read_key(L, 2, opts);
+        if (!lua_isnoneornil(L, 3)) {
+            luaL_checktype(L, 3, LUA_TTABLE);
+            lua_pushnil(L);
+            while (lua_next(L, 3)) {
+                if (!lua_is_strict_string(L,-2) || lua_rawlen(L,-2) != 6 || std::memcmp(lua_tostring(L,-2), "cipher", 6))
+                    return luaL_error(L, "sqlite.rekey: unknown option");
+                lua_pop(L, 1);
+            }
+            read_key_options(L, 3, opts, true);
+        }
+        if (!db->handle) return push_sqlite_fail(L, "connection closed");
+        const char *file = sqlite3_db_filename(db->handle, "main");
+        if (opts.key && (!file || !*file)) return luaL_error(L, "sqlite.rekey: key requires an on-disk database");
+        if (!sqlite3_get_autocommit(db->handle)) return push_sqlite_fail(L, "rekey requires a connection outside a transaction");
+        if (sqlite3_db_readonly(db->handle, "main")) return push_sqlite_fail(L, "rekey requires a writable database");
+        int cipher = opts.key ? cipher_index(opts, db->cipher) : 0;
+        if (cipher < 0) return push_fail_protected(L, std::string("sqlite.rekey: unknown cipher ") + opts.cipher);
+        if (cipher && sqlite3mc_config(db->handle, "cipher", cipher) != cipher)
+            return push_sqlite_fail(L, "cannot set rekey cipher");
+        int rc = sqlite3_rekey_v2(db->handle, "main", opts.key, opts.length);
+        if (rc != SQLITE_OK) return push_sqlite_fail(L, sqlite3_errmsg(db->handle));
+        db->cipher = cipher;
+        return push_ok_protected(L);
+    }
+#endif
+
     void create_db_metatable(lua_State *L)
     {
         // Crée la métatable et l'enregistre dans le registry sous
@@ -3418,6 +3569,10 @@ namespace
         lua_pushcfunction(L, sqlite_lua_boundary<db_close>);
         lua_setfield(L, -2, "close");
 
+#ifdef BABET_SQLITE3MC
+        lua_pushcfunction(L, sqlite_lua_boundary<db_rekey>);
+        lua_setfield(L, -2, "rekey");
+#endif
         lua_pushcfunction(L, sqlite_lua_boundary<db_exec>);
         lua_setfield(L, -2, "exec");
 
@@ -3558,5 +3713,22 @@ void register_sqlite(lua_State *L)
     lua_pushlightuserdata(L, &SQLITE_NULL_SENTINEL_KEY);
     lua_setfield(L, -2, "NULL");
 
+#ifdef BABET_SQLITE3MC
+    lua_newtable(L);
+    lua_pushliteral(L, "SQLite3 Multiple Ciphers");
+    lua_setfield(L, -2, "library");
+    lua_pushfstring(L, "%d.%d.%d", SQLITE3MC_VERSION_MAJOR, SQLITE3MC_VERSION_MINOR, SQLITE3MC_VERSION_RELEASE);
+    lua_setfield(L, -2, "version");
+    lua_newtable(L);
+    int count = sqlite3mc_cipher_count();
+    for (int i = 1; i <= count; ++i) {
+        char name[64]{};
+        sqlite3mc_cipher_name_copy(i, name, sizeof(name));
+        lua_pushstring(L, name);
+        lua_rawseti(L, -2, i);
+    }
+    lua_setfield(L, -2, "ciphers");
+    lua_setfield(L, -2, "encryption");
+#endif
     lua_setfield(L, -2, "sqlite");
 }

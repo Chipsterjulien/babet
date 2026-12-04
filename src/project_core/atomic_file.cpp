@@ -81,7 +81,7 @@ std::string quoted(const std::string &path)
 std::string system_error(const std::string &action,
                          const std::string &path, int error_number)
 {
-    return "writeFileAtomic: " + action + " " + quoted(path) + ": " +
+    return action + " " + quoted(path) + ": " +
            errno_text(error_number);
 }
 
@@ -92,7 +92,7 @@ bool open_parent_without_symlinks(const fs::path &destination,
     leaf = destination.filename().string();
     if (destination.empty() || leaf.empty() || leaf == "." || leaf == "..")
     {
-        error = "writeFileAtomic: invalid destination path";
+        error = "invalid destination path";
         return false;
     }
 
@@ -118,7 +118,7 @@ bool open_parent_without_symlinks(const fs::path &destination,
         }
         if (component == "..")
         {
-            error = "writeFileAtomic: destination must not contain '..': " +
+            error = "destination must not contain '..': " +
                     quoted(destination.string());
             return false;
         }
@@ -134,13 +134,13 @@ bool open_parent_without_symlinks(const fs::path &destination,
         }
         if (S_ISLNK(st.st_mode))
         {
-            error = "writeFileAtomic: destination contains a symbolic-link "
+            error = "destination contains a symbolic-link "
                     "directory component: " + quoted(traversed.string());
             return false;
         }
         if (!S_ISDIR(st.st_mode))
         {
-            error = "writeFileAtomic: destination parent component is not a "
+            error = "destination parent component is not a "
                     "directory: " + quoted(traversed.string());
             return false;
         }
@@ -152,7 +152,7 @@ bool open_parent_without_symlinks(const fs::path &destination,
         {
             if (errno == ELOOP)
             {
-                error = "writeFileAtomic: destination contains a symbolic-link "
+                error = "destination contains a symbolic-link "
                         "directory component: " + quoted(traversed.string());
             }
             else
@@ -170,7 +170,7 @@ bool open_parent_without_symlinks(const fs::path &destination,
 }
 
 bool inspect_destination(int parent_fd, const std::string &leaf,
-                         const std::string &display_path, bool overwrite,
+                         const std::string &display_path, bool overwrite, int source_fd,
                          std::string &error)
 {
     struct stat st{};
@@ -178,19 +178,33 @@ bool inspect_destination(int parent_fd, const std::string &leaf,
     {
         if (S_ISLNK(st.st_mode))
         {
-            error = "writeFileAtomic: destination must not be a symbolic "
+            error = "destination must not be a symbolic "
                     "link: " + quoted(display_path);
             return false;
         }
         if (!S_ISREG(st.st_mode))
         {
-            error = "writeFileAtomic: destination is not a regular file: " +
+            error = "destination is not a regular file: " +
                     quoted(display_path);
             return false;
         }
+        if (source_fd >= 0)
+        {
+            struct stat source{};
+            if (::fstat(source_fd, &source) != 0)
+            {
+                error = system_error("cannot inspect source for", display_path, errno);
+                return false;
+            }
+            if (source.st_dev == st.st_dev && source.st_ino == st.st_ino)
+            {
+                error = "source and destination refer to the same file: " + quoted(display_path);
+                return false;
+            }
+        }
         if (!overwrite)
         {
-            error = "writeFileAtomic: destination already exists: " +
+            error = "destination already exists: " +
                     quoted(display_path);
             return false;
         }
@@ -264,10 +278,20 @@ bool same_entry(int parent_fd, const std::string &left,
 bool write_file_atomic(const std::string &destination, std::string_view data,
                        const Options &options, std::string &error)
 {
+    bool ok = write_stream_atomic(destination, options, -1, [&](int fd, std::string &message) {
+        return write_all(fd, data, destination, message);
+    }, error);
+    if (!ok) error.insert(0, "writeFileAtomic: ");
+    return ok;
+}
+
+bool write_stream_atomic(const std::string &destination, const Options &options,
+                         int source_fd, const Writer &writer, std::string &error)
+{
     error.clear();
     if (destination.empty())
     {
-        error = "writeFileAtomic: destination path must not be empty";
+        error = "destination path must not be empty";
         return false;
     }
 
@@ -280,7 +304,7 @@ bool write_file_atomic(const std::string &destination, std::string_view data,
     }
 
     if (!inspect_destination(parent_fd.get(), leaf, destination,
-                             options.overwrite, error))
+                             options.overwrite, source_fd, error))
     {
         return false;
     }
@@ -313,22 +337,19 @@ bool write_file_atomic(const std::string &destination, std::string_view data,
 
     if (temp_fd.get() < 0)
     {
-        error = "writeFileAtomic: cannot allocate a unique temporary "
+        error = "cannot allocate a unique temporary "
                 "destination name for " + quoted(destination);
         return false;
     }
 
-    auto cleanup_temp = [&]() noexcept
-    {
-        if (!temporary.empty())
-        {
-            ::unlinkat(parent_fd.get(), temporary.c_str(), 0);
-        }
-    };
+    struct TemporaryLink {
+        int directory;
+        const std::string &name;
+        ~TemporaryLink() { if (!name.empty()) ::unlinkat(directory, name.c_str(), 0); }
+    } cleanup{parent_fd.get(), temporary};
 
-    if (!write_all(temp_fd.get(), data, destination, error))
+    if (!writer(temp_fd.get(), error))
     {
-        cleanup_temp();
         return false;
     }
 
@@ -336,7 +357,6 @@ bool write_file_atomic(const std::string &destination, std::string_view data,
     {
         error = system_error("cannot set destination permissions",
                              destination, errno);
-        cleanup_temp();
         return false;
     }
 
@@ -344,7 +364,6 @@ bool write_file_atomic(const std::string &destination, std::string_view data,
     {
         error = system_error("cannot synchronize temporary destination",
                              destination, errno);
-        cleanup_temp();
         return false;
     }
 
@@ -353,7 +372,6 @@ bool write_file_atomic(const std::string &destination, std::string_view data,
     {
         error = system_error("cannot close temporary destination",
                              destination, errno);
-        cleanup_temp();
         return false;
     }
 
@@ -361,9 +379,8 @@ bool write_file_atomic(const std::string &destination, std::string_view data,
     // ordinary concurrent creations/replacements while linkat below still
     // provides the definitive no-overwrite guarantee.
     if (!inspect_destination(parent_fd.get(), leaf, destination,
-                             options.overwrite, error))
+                             options.overwrite, source_fd, error))
     {
-        cleanup_temp();
         return false;
     }
 
@@ -374,7 +391,6 @@ bool write_file_atomic(const std::string &destination, std::string_view data,
         {
             error = system_error("cannot atomically publish destination",
                                  destination, errno);
-            cleanup_temp();
             return false;
         }
     }
@@ -385,7 +401,7 @@ bool write_file_atomic(const std::string &destination, std::string_view data,
         {
             if (errno == EEXIST)
             {
-                error = "writeFileAtomic: destination already exists: " +
+                error = "destination already exists: " +
                         quoted(destination);
             }
             else
@@ -394,7 +410,6 @@ bool write_file_atomic(const std::string &destination, std::string_view data,
                     "cannot publish destination without overwriting",
                     destination, errno);
             }
-            cleanup_temp();
             return false;
         }
 
@@ -407,7 +422,6 @@ bool write_file_atomic(const std::string &destination, std::string_view data,
             }
             error = system_error("cannot remove temporary destination link",
                                  destination, saved_errno);
-            cleanup_temp();
             return false;
         }
     }
@@ -415,7 +429,7 @@ bool write_file_atomic(const std::string &destination, std::string_view data,
     temporary.clear();
     if (options.durable && ::fsync(parent_fd.get()) != 0)
     {
-        error = "writeFileAtomic: destination was published atomically but "
+        error = "destination was published atomically but "
                 "the destination directory could not be synchronized: " +
                 quoted(destination) + ": " + errno_text(errno);
         return false;
